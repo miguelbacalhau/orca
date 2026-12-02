@@ -633,6 +633,64 @@ make_finished() {
   printf '%s\n' "$output" | grep '^KEPT:' | grep -q 'feature/unlanded(unmerged)'
 }
 
+@test "archive --scan: a branch merged only into the trunk's remote-tracking upstream counts as landed" {
+  make_repo "$BATS_TEST_TMPDIR/r"
+  cd "$BATS_TEST_TMPDIR/r"
+  make_finished 20250101-feat-remote None
+  git checkout -qb feature/remote
+  echo work >w.txt
+  git add w.txt && git commit -qm work
+  git checkout -q main
+  run triage archive --scan
+  has_line $'KEPT:\t'"$PWD/.orca/20250101-feat-remote"$'\tNOT_LANDED\t'
+  git remote add origin "$BATS_TEST_TMPDIR/nowhere.git"
+  git config branch.main.remote origin
+  git config branch.main.merge refs/heads/main
+  git update-ref refs/remotes/origin/main feature/remote
+  run triage archive --scan
+  [ "$status" -eq 0 ]
+  has_line $'ARCHIVABLE:\t'"$PWD/.orca/20250101-feat-remote"$'\t'
+  run triage status
+  printf '%s\n' "$output" | grep -q $'^BRANCH:\tfeature/remote\tmerged\t'
+}
+
+@test "archive --scan --fetch refreshes the trunk's upstream first, and fails open" {
+  make_repo "$BATS_TEST_TMPDIR/r"
+  cd "$BATS_TEST_TMPDIR/r"
+  make_finished 20250101-feat-remote None
+  # no upstream: said so, and the scan goes on
+  run triage archive --scan --fetch
+  [ "$status" -eq 0 ]
+  has_line $'FETCH:\tnone\tthe trunk has no upstream remote-tracking branch'
+  git clone -q --bare . "$BATS_TEST_TMPDIR/up.git"
+  git remote add origin "$BATS_TEST_TMPDIR/up.git"
+  git fetch -q origin
+  git config branch.main.remote origin
+  git config branch.main.merge refs/heads/main
+  git checkout -qb feature/remote
+  echo work >w.txt
+  git add w.txt && git commit -qm work
+  git checkout -q main
+  # the branch lands on the remote's main, which this clone has not fetched
+  git push -q "$BATS_TEST_TMPDIR/up.git" feature/remote:main
+  run triage archive --scan
+  has_line $'KEPT:\t'"$PWD/.orca/20250101-feat-remote"$'\tNOT_LANDED\t'
+  run triage archive --scan --fetch
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = $'FETCH:\tok\torigin/main' ]
+  has_line $'ARCHIVABLE:\t'"$PWD/.orca/20250101-feat-remote"$'\t'
+  # the fetch wrote no branch
+  [ -z "$(git for-each-ref refs/heads/ --format='%(refname)' | grep -v '^refs/heads/\(main\|feature/remote\)$')" ]
+  # an unreachable remote fails open
+  git remote set-url origin "$BATS_TEST_TMPDIR/gone.git"
+  run triage archive --scan --fetch
+  [ "$status" -eq 0 ]
+  printf '%s\n' "${lines[0]}" | grep -q $'^FETCH:\tfailed\t'
+  has_line $'ARCHIVABLE:\t'"$PWD/.orca/20250101-feat-remote"$'\t'
+  run triage archive --fetch
+  [ "$status" -ne 0 ]
+}
+
 @test "archive removes the run's worktrees and branches, recording each tip" {
   make_repo "$BATS_TEST_TMPDIR/r"
   cd "$BATS_TEST_TMPDIR/r"

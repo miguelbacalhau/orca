@@ -29,7 +29,7 @@ That discipline is backed by a mechanical self-check, not trust:
 
 ## Review the change
 
-The subject is `git diff <base>` in `<worktree>` plus its untracked files (a commit, not the bare diff, so anything staged is still in the subject — and anything committed on top of it since, such as work set aside in a `wip:` commit and restored, is too). An empty subject is never a clean pass: record exactly one Critical finding (file and line null) stating the loop produced no reviewable change.
+The subject is `git diff <base>` in `<worktree>` plus its untracked files (a commit, not the bare diff, so anything staged is still in the subject — and anything committed on top of it since, such as work set aside in a `wip:` commit and restored, is too). An empty subject is never a clean pass: record exactly one Critical finding (file and line null) stating the loop produced no reviewable change. The implementer leaves its work uncommitted and unstaged until the commit turn, so untracked new files are part of the subject and never a finding by themselves.
 
 The contract is **the brief** — read it from `<brief>` now. Its intent line says what the change is for; its acceptance lines are what it must do, and each is a hunt: an acceptance line the change does not meet, or that no test exercises, is a finding. Its scope line says where the change belongs.
 
@@ -48,6 +48,7 @@ Severity weighs impact with likelihood. This loop has no round cap — it runs u
 - **Verify that `fixed` findings are fixed.** For each finding a response marked `fixed`, check the subject: a fix that is missing, partial, or broke something else is a finding this round — same title and file when it is the same defect, severity by its impact now.
 - **Do not re-raise a `declined` Medium/Low**, in any wording, at any severity: the implementer left it deliberately with a reason. This holds only for a finding the earlier review rated Medium or Low — a Critical/High is never declined, and only `<declines>` settles one.
 - **Do not re-raise anything in `<declines>`**, as above.
+- **Do not re-raise an `out_of_scope` finding**, in any wording, at any severity: it is already reported to the user as a follow-up. The one exception is a change that has since grown to modify the code it names; then it is in scope and judged normally.
 - **Hunt new issues as usual** — the earlier rounds tell you what was settled, not where to stop looking.
 
 For each finding record: severity (Critical/High/Medium/Low), the file and line when the finding has one location — null for cross-cutting findings rather than inventing one — what is wrong, and where the fix belongs as `fix_location`. Use only two of the four values: `local code` for anything in the change itself; `another work item` for a defect outside the change — pre-existing code the change did not touch, or work the brief does not ask for. Those are reported to the user, not fixed in this loop, and never gate it. How to fix goes in the body, never in that field.

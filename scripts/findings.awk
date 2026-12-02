@@ -24,7 +24,9 @@
 #   -v response=1        the document is an implementer's response and
 #                        must be a complete one, each required key
 #                        exactly once: checks{commands: array of
-#                        strings, pass: boolean, failure: string},
+#                        strings, pass: boolean, failure: string,
+#                        optionally baseline: array of non-empty
+#                        strings, at most once},
 #                        findings, followups (array of objects, each
 #                        with title (string), file (string or null),
 #                        and why (string), each once), status (done |
@@ -35,8 +37,10 @@
 #                        (string or null), outcome (fixed | disputed |
 #                        declined | out_of_scope), reason (string).
 #                        Anything less exits 1 with no output. One
-#                        `pass<TAB>true|false<TAB>failure.b64<TAB>status<TAB>tree`
-#                        line (tree empty when absent) prints ahead of
+#                        `pass<TAB>true|false<TAB>failure.b64<TAB>status<TAB>tree<TAB>baseline`
+#                        line (tree empty when absent; baseline the
+#                        checks.baseline strings as plain text joined
+#                        by commas, empty when absent) prints ahead of
 #                        the rows.
 #   -v plain_title=1     the title column is plain text like file
 #                        (control bytes as spaces) instead of base64 —
@@ -236,7 +240,8 @@ function require_all(names, seen,    list, n, i) {
 }
 
 # A response's checks object: commands an array of strings, pass a boolean,
-# failure a string, each exactly once; any other key is skipped.
+# failure a string, each exactly once; baseline, optional, an array of
+# non-empty strings at most once; any other key is skipped.
 function checks(    key, seen) {
     if (token != "{") invalid()
     split("", seen)
@@ -249,6 +254,7 @@ function checks(    key, seen) {
             if (token != ":") invalid()
             next_token()
             if (key == "commands") { require_key(key, "array", seen); string_array(details ? "command" : ""); }
+            else if (key == "baseline") { require_key(key, "array", seen); string_array("", 1); }
             else {
                 if (key == "pass") { require_key(key, "boolean", seen); checks_pass = token }
                 else if (key == "failure") { require_key(key, "string", seen); checks_failure = token }
@@ -263,16 +269,21 @@ function checks(    key, seen) {
     require_all("commands pass failure", seen)
 }
 
-# A response's array of strings (checks.commands, questions), at its
-# opening bracket: every element a string, kept as a <kind> line when
-# <kind> is given.
-function string_array(kind) {
+# A response's array of strings (checks.commands, checks.baseline,
+# questions), at its opening bracket: every element a string, kept as a
+# <kind> line when <kind> is given, and joined by commas into
+# checks_baseline when <baseline> is set.
+function string_array(kind, baseline) {
     if (token != "[") invalid()
     next_token()
     if (token == "]") { next_token(); return }
     while (1) {
         if (json_type(token) != "string") invalid()
         if (kind != "") extra[++extra_count] = kind "\t" plain_text(token)
+        if (baseline) {
+            if (plain_text(token) == "") invalid()
+            checks_baseline = checks_baseline (checks_baseline == "" ? "" : ",") plain_text(token)
+        }
         next_token()
         if (token == "]") { next_token(); return }
         if (token != ",") invalid()
@@ -376,7 +387,7 @@ END {
     if (token != "" || !found_findings) invalid()
     if (response) {
         require_all("checks followups status questions", top)
-        print "pass\t" checks_pass "\t" base64(checks_failure) "\t" status "\t" tree
+        print "pass\t" checks_pass "\t" base64(checks_failure) "\t" status "\t" tree "\t" checks_baseline
     }
     for (i = 1; i <= row_count; i++) print rows[i]
     for (i = 1; i <= extra_count; i++) print extra[i]

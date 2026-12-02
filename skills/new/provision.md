@@ -73,7 +73,7 @@ It returns one object: `{status, setup, cause, log}`. Report it when it lands, i
 
 - `status: ok` with `setup` `current` or `ok` → one line: the worktree is ready.
 - `setup: absent` → one line: the repo has no `.orca/setup`, so the worktree has no dependencies installed; offer `/orca:doctor`, which derives one.
-- `setup: drifted` → one line: `.orca/setup` changed since it was last approved; offer `/orca:doctor`.
+- `setup: drifted` → one line: `.orca/setup` changed since it was last approved; offer `/orca:doctor`. Say it once per session: a later provision result that repeats it adds nothing.
 - `status: setup_failed` / `setup_timeout` / `failed` → one line with `cause`, the `log` path when there is one, and an offer of `/orca:doctor` while the user is here. The worktree exists; provisioning is advisory.
 
 ## The hand-off

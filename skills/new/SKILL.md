@@ -68,7 +68,7 @@ Follow that file's provision result when it lands.
 
 ### The research result
 
-Wait for it before the discussion opens — its report is what the opening reflection is built from. `died: true` → retry once; a second death, or a repository with nothing to explore, is non-fatal: the discussion runs intent-only.
+Wait for it before the discussion opens — its report is what the opening reflection is built from. The workflow's completion notification may truncate the `{report, died}` result: when the report is cut off, Read the notification's output file for the full result — never reconstruct it from the workflow journal. `died: true` → retry once; a second death, or a repository with nothing to explore, is non-fatal: the discussion runs intent-only.
 
 ## Step 3: Discuss
 

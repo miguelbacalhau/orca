@@ -476,7 +476,10 @@ codex_binary_check() {
 # "agent", and "orca" are legitimate domain vocabulary that
 # false-positives constantly, and keeping them out of prose is the
 # stage agents' own instruction, not something a regex can decide.
-ORCA_BANNED_RE='claude|anthropic|co-authored-by|generated (with|by)'
+# "generated with|by" ends at a word boundary, spelled for POSIX ERE (no
+# \b): a non-alphanumeric byte or the end of the line, so "generated
+# without" is prose, not attribution.
+ORCA_BANNED_RE='claude|anthropic|co-authored-by|generated (with|by)([^[:alnum:]]|$)'
 
 is_banned() { # <text> — exit 0 iff the text trips the attribution regex
   printf '%s' "$1" | grep -iEq "$ORCA_BANNED_RE"

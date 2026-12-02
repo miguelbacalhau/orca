@@ -40,7 +40,7 @@ Then provision the worktree: spawn `orca:provision` in the background with the t
 
 - `status: ok` → on.
 - `status: setup_failed` / `setup_timeout` / `failed` → relay `cause` in one line with the `log` path when there is one, and offer `/orca:doctor`. Provisioning is advisory: the phase runs, and the implementer's task message carries one more line, `Provisioning failed: <cause>`, so it knows dependencies may be missing.
-- `setup: absent` or `drifted` → one line, as the open's result had it; the phase runs.
+- `setup: absent` or `drifted` → one line, as the open's result had it, once per session: when this session already said it, a phase's provision result that repeats it adds nothing. The phase runs.
 
 ## Step 3: The implementer
 
@@ -52,10 +52,11 @@ Brief: <phase-dir>/brief.md
 Rounds directory: <phase-dir>
 Notes: <phase-dir>/notes.md
 Base: <base>
+Baseline: <dir>/baseline
 Plugin root: ${CLAUDE_PLUGIN_ROOT}
 ```
 
-(the plugin root substituted, absolute: the implementer records each response's checked tree through `orca.sh rounds tree`.)
+(the plugin root substituted, absolute: the implementer records each response's checked tree through `orca.sh rounds tree`.) The baseline path is given whether or not the file exists yet: it lists the failures already red at the objective's base, which the implementer reports under `checks.baseline` instead of as red.
 
 When phase-start's `exploration` is not empty, the task message carries one more line, `Exploration: <exploration>` — on every implementer spawn of the phase, fresh, resumed, or restarted. An empty one (a phase `/orca:loop` or the final verification added, or one the planner left no notes for) adds nothing. **The notes are the implementer's only**: never pass the path to a reviewer, and never read the file yourself.
 
@@ -76,11 +77,20 @@ One frame: `action`, `round` (`N` below), and the round's `gating`, `minor`, `ou
 - **`implement`** → spawn the implementer (Step 3): the brief is its request.
 - **`fix N`** → a fix request naming `<phase-dir>/reviews/round-<N>.json`, a re-review to follow. Medium/Low ride along.
 - **`fix-minor N`** → a fix request naming `<phase-dir>/reviews/round-<N>.json`, saying **no re-review follows**: fix or decline the Medium/Low findings. Those edits go unreviewed; the report lists them.
-- **`fix-checks N`** → a checks request: the checks it reported are red, make them pass. When `rounds next` answers `fix-checks` again right after a checks request, the failure is not going away: name it in one line from `<phase-dir>/notes.md` (its "what is left"), and ask the user — **carry on with the checks red**, or **stop**. Carry on → record it, and the engine stops gating on exactly that failure (a different one later is new, and comes back as `fix-checks`):
+- **`fix-checks N`** → a checks request: the checks it reported are red, make them pass. When `rounds next` answers `fix-checks` again right after a checks request, the failure is not going away: name it in one line from `<phase-dir>/notes.md` (its "what is left"), and ask the user (Rulings, below):
+  - **Accept it as known red at base, for the whole objective** — offered only when the notes say the failure predates the change: it is red at `<base>` too. Record it in the objective's baseline with the notes' description of it (the check and what in it is red), then send the implementer a checks request: "`B<n>` is accepted; re-answer with `checks.baseline`", `B<n>` the frame's `id`. Every later phase's implementer reads the same file, so it is never asked about again:
 
-  ```bash
-  bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh rounds record <phase-dir> checks-override "<the user's reason>"
-  ```
+    ```bash
+    bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective baseline <dir> add "<description from the notes>" "<the user's reason>"
+    ```
+
+  - **Carry on, this phase only** → record it, and the engine stops gating on exactly that failure (a different one later is new, and comes back as `fix-checks`). The report marks the deliverable unverified until a final verification passes:
+
+    ```bash
+    bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh rounds record <phase-dir> checks-override "<the user's reason>"
+    ```
+
+  - **Stop** → the pass stops; the phase stays active, and `/orca:open` asks again.
 
 - **`review N`** → Step 5.
 - **`ask-questions N`** → put the implementer's `questions` to the user, and send the answer back. A question you can answer from the conversation without guessing, answer yourself and say so. On a resumed phase you hold no questions: spawn the implementer with the handoff and the request round `N` was answering (the fix request for `reviews/round-<N>.json`, or for `N` = 0 the initial implement); it returns them again.
@@ -93,7 +103,7 @@ One frame: `action`, `round` (`N` below), and the round's `gating`, `minor`, `ou
 
     `<file>` exactly as the review has it, empty for a cross-cutting finding.
   - **Fix it** → a fix request for that finding with the user's reasoning, re-review to follow, until it comes back `fixed`.
-- **`stalled N`** → the gating findings are not shrinking, or a finding marked `fixed` is back. Tell the user what is recurring or not shrinking — this round's `gating` against the previous round's, and the titles from `rounds summary <phase-dir>/reviews/round-<N>.json` — and ask (Rulings, below):
+- **`stalled N`** → the frame's `why` says which rule fired: `reappeared` — a finding an earlier response marked `fixed` is back; `grew` — more Critical/High findings than the round before; `cap` — round 5 or later, where every round with Critical/High findings asks. Tell the user in one line which, with this round's `gating` (against the previous round's, for `grew`) and the titles from `rounds summary <phase-dir>/reviews/round-<N>.json`, and ask (Rulings, below):
   - **Continue** → `rounds record <phase-dir> continue <N> "<reason>"`; the next action follows.
   - **Commit anyway** → straight to Step 6's commit, without asking `rounds next`. The report marks the deliverable unverified.
   - **Stop** → the pass stops; the phase stays active, and `/orca:open` asks again.
@@ -105,20 +115,22 @@ A typed `FAIL:` from `rounds next` — `BAD_JSON` or `BAD_ROUNDS` naming a respo
 
 ### Rulings
 
-Every ruling the user makes on the spot — an answer to the implementer's questions, a dispute settled either way, a stall's continue or commit anyway — is a decision, **recorded twice**: once by `rounds record` where the action above names one (so the engine advances), and once as a decided entry in `<dir>/decisions.md` (so the objective remembers why). Append it with a heredoc; its id is one past the highest `## D<n>` in the file (`grep -oE '^## D[1-9][0-9]*' <dir>/decisions.md`), never the whole file read:
+Every ruling the user makes on the spot — an answer to the implementer's questions, a dispute settled either way, a red check accepted, a stall's continue or commit anyway — is a decision, **recorded twice**: once by `rounds record` or `objective baseline add` where the action above names one (so the engine advances), and once as a decided entry in `<dir>/decisions.md` (so the objective remembers why). Append it with `objective decision-add`, one plain command with the entry on stdin in a quoted heredoc (or in a file you Write, named instead of `-`). The entry's heading carries no id: the verb assigns the next `D<n>` and returns it as the frame's `id`. Never chain it with another command, and never read the whole file:
 
-```markdown
-## D<n> — <the question, one line>
+```bash
+bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective decision-add <dir> - <<'EOF'
+## — <the question, one line>
 **State:** decided
-**Source:** <P> (implementer question) | <P> round <N> (disputed finding) | <P> round <N> (stall)
+**Source:** <P> (implementer question) | <P> round <N> (disputed finding) | <P> round <N> (red checks) | <P> round <N> (stall)
 **Options:** <A> · <B>
 **Decision:** <the user's choice>
 **Why:** <the user's reason>
+EOF
 ```
 
 A ruling that takes on work the objective's idea does not ask for carries an `**Extends:** <what it adds>` line after `**Why:**`, as the discussion's entries do. That covers a disputed finding fixed for something outside the phase's brief, or an implementer question answered with more work. When you present such a finding or question, say in one line that fixing it reaches beyond the idea.
 
-**Decide later** — offered at every one of these asks, for a user who does not want to settle it now — is the same entry with `**State:** open` and no `**Decision:**` line, then:
+**Decide later** — offered at every one of these asks, for a user who does not want to settle it now — is the same entry with `**State:** open` and no `**Decision:**` line, added the same way, then, with `D<n>` the `id` it returned:
 
 ```bash
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective phase-block <dir> <P> D<n>
@@ -146,7 +158,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective phase-block <dir> <P> D<n>
 
 `secrets` failing `OUTSIDE_ROOT` means orca never placed secrets in that checkout — carry on. Any other typed `FAIL:` from `secrets remove` stops the round before the reviewer spawns: tell the user, and stop the pass.
 
-The reviewer returns `{written, total, criticalHigh, reason}`. `written: false` → run the round once more, **all three steps again** — `secrets remove`, a fresh reviewer, `secrets place`, never a reviewer spawned while secrets are placed; a second failure → relay both reasons and ask the user: retry the round (the same three steps), or stop. Then `rounds next`.
+The reviewer returns `{written, total, criticalHigh, reason}`. `written: true` → record which reviewer wrote round `N`, for the report's Review line: `bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh rounds record <phase-dir> reviewer <N> <reviewer>`. `written: false` → run the round once more, **all three steps again** — `secrets remove`, a fresh reviewer, `secrets place`, never a reviewer spawned while secrets are placed; a second failure → relay both reasons and ask the user: retry the round (the same three steps), or stop. A `reason` starting `usage_limit:` is never run again at once: tell the user the reviewer is out until the time it names, and ask — retry the round once the limit resets, or stop (`/orca:config` picks another reviewer; never switch on the user's behalf). Then `rounds next`.
 
 ## Step 6: Commit
 
@@ -167,7 +179,7 @@ The commit request asks for the body to carry one `- chose <the decision> over <
 
 Otherwise, act on `check`'s `action`:
 
-- `accepted` → the commit stands: `head` is its hash, `message.b64` its message. On to Step 7.
+- `accepted` → the commit stands: `head` is its hash, `message.b64` its message. On to Step 7, in a command of its own: never chain `phase-done` after `loop check`.
 - `needs_commit` → no commit happened and `rounds next` still says `commit N`: the commit turn's checks are green, or red only on a failure the user accepted. Under a checks override, a hook or full run failing on the very failure the user accepted still blocks every commit: ask the user. Otherwise send the request back, naming that no commit happened.
 - `incomplete` → the commit left files behind; send it back to commit them too.
 - `violation_reset` → the message carried attribution and the commit was undone, changes left staged; send the request back with the warning that the message must not mention Claude, AI, agents, orca, or carry an attribution trailer.
@@ -182,7 +194,7 @@ A second failure of any kind → ask the user how to proceed. Never commit, amen
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective phase-done <dir> <P> <head>
 ```
 
-It renders the phase's report entry and follow-ups into `<dir>/report.md` from the phase's files. Relay its frame in a line or two: the entry's heading (`headline.b64`, decoded), the follow-ups it added (`followups_added`), and — when `deliverable_state` reads `unverified` — that the deliverable is now unverified (a checks override, or a stall's commit anyway). A typed `FAIL:` → relay it and stop the pass; the commit stands, and the phase stays active for `/orca:open` to finish.
+Run it on its own, with `<head>` from an `accepted` `check` you have read — never chained after the commit check in one Bash command: a commit that did not stand would be recorded as the phase's. It refuses (`BAD_COMMIT`) a sha equal to the phase's base or not descending from it. It renders the phase's report entry and follow-ups into `<dir>/report.md` from the phase's files. Relay its frame in a line or two: the entry's heading (`headline.b64`, decoded), the follow-ups it added (`followups_added`), and — when `deliverable_state` reads `unverified` — that the deliverable is now unverified (a checks override, until a final verification passes; or a stall's commit anyway, for good). A typed `FAIL:` → relay it and stop the pass; the commit stands, and the phase stays active for `/orca:open` to finish.
 
 The phase's implementer is done. Back to Step 1 for the next phase.
 
@@ -198,6 +210,7 @@ Objective directory: <dir>
 Last phase: <P>
 Result: <dir>/verify/after-<P>.md
 Fix phase: <dir>/verify/fix-after-<P>.md
+Baseline: <dir>/baseline
 ```
 
 It returns `{status, regressions, gaps, accepted, summary, result, fix_phase}`. Relay `summary` in a line, with the `result` path. Then, by `status`:
@@ -207,6 +220,8 @@ It returns `{status, regressions, gaps, accepted, summary, result, fix_phase}`. 
   ```bash
   bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective verify-done <dir> pass
   ```
+
+  When its frame's `restored` reads `yes`, say the deliverable is verified again: only red checks or a failed verification had made it unverified, and this pass re-checked them.
 
 - **`fail` with `regressions` above 0, the first time** — `<P>` is not itself a verification's fix phase: its `**Source:**` line (`sed -n '/^## <P> — /,/^## /p' <dir>/phases.md | grep -m1 '^\*\*Source:\*\*'`) does not read `verify`. Add the fix phase without asking. It restores what the confirmed plan already promised, and it runs through its own implementer and review rounds:
 
@@ -218,7 +233,7 @@ It returns `{status, regressions, gaps, accepted, summary, result, fix_phase}`. 
 - **`fail` otherwise** — a fix phase already ran and the re-verification still fails, or there are only gaps — ask the user. Record the ruling as a decision (Rulings, with `**Source:** final verification after <P>`):
   - **Fix it** (regressions) → add the fix phase as above, and back to Step 1.
   - **Discuss** → a gap, or a regression that needs a different direction, becomes a decision: follow `${CLAUDE_PLUGIN_ROOT}/skills/new/discussion.md`, then `${CLAUDE_PLUGIN_ROOT}/skills/new/planning.md`, as `/orca:open` would. The plan's new phases run, and the verification follows them.
-  - **Accept** → with regressions, `objective verify-done <dir> fail "<summary>"`: the deliverable becomes unverified. With gaps only, the user judges the outcome delivered: `objective verify-done <dir> pass`.
+  - **Accept** → with regressions, `objective verify-done <dir> fail "<summary>"`: the deliverable becomes unverified, until a later final verification passes. With gaps only, the user judges the outcome delivered: `objective verify-done <dir> pass`.
   - **Stop** → nothing recorded. The state stays `verify`, and `/orca:open` runs the verification again.
 - **`dirty`** → the worktree holds uncommitted changes (`summary` names them), and the verification checks only the committed tip. Tell the user, and Step 9. The state stays `verify`.
 - **`error`**, or no JSON → spawn it once more. A second failure → relay both causes and ask: retry, accept it failed (`objective verify-done <dir> fail "<the cause>"`), or stop.
@@ -231,7 +246,7 @@ The pass ends when no phase is left to take and the verification is settled, a p
 
 ## Guidelines
 
-- You never edit code, never read a review or response file beyond what a dispute needs, and never edit `phases.md`, `report.md`, `declines.md`, `overrides`, or `trees` — the verbs own them. `decisions.md` is the one file this loop writes, entry by entry.
+- You never edit code, never read a review or response file beyond what a dispute needs, and never edit `phases.md`, `report.md`, `baseline`, `declines.md`, `overrides`, or `trees` — the verbs own them. `decisions.md` is the one file this loop writes, entry by entry, through `objective decision-add`.
 - Never decline a Critical/High finding on the user's behalf. Disputes, stalls, and the implementer's questions are the user's decisions; everything else the engine settles.
 - Out-of-scope findings never reach the implementer as work: they become the phase's follow-ups, rendered by `phase-done`.
 - The final verification never edits code and never plans new work. A regression becomes a fix phase; a gap goes to the user.

@@ -13,6 +13,7 @@
 #   orca.sh rounds record <dir> continue <N> <reason>
 #   orca.sh rounds record <dir> decline <title> <file> <reason>
 #   orca.sh rounds record <dir> rereview <N>
+#   orca.sh rounds record <dir> reviewer <N> <codex|claude>
 #
 # <dir> is an absolute, existing directory inside a .orca/ (lib.sh's
 # is_run_dir), laid out as:
@@ -22,9 +23,9 @@
 #                              fix_location)
 #   responses/round-<N>.json   implementer dispositions, N from 0 — round
 #                              0 is the initial implement, round N answers
-#                              review N: {checks{commands,pass,failure},
-#                              findings[{title,file,outcome,reason}],
-#                              followups[], status, questions}
+#                              review N: {checks{commands,pass,failure,
+#                              baseline?}, findings[{title,file,outcome,
+#                              reason}], followups[], status, questions}
 #   declines.md                settled declines, written by `record`
 #   overrides                  recorded user rulings, written by `record`
 #   action                     the last `next` result, written by `next`
@@ -32,6 +33,8 @@
 #                              (written by `objective phase-start`); when
 #                              present, `next` guards the tree (below)
 #   trees                      the tree guard's record, written by `next`
+#   reviewers                  which reviewer wrote each review, written
+#                              by `record reviewer`
 #
 # Rounds are contiguous: responses 0..P and reviews 1..M with M = P or
 # M = P + 1. A gap, a reviews/round-0.json, reviews without a
@@ -46,7 +49,18 @@
 # infeasible, every outcome fixed, disputed, declined, or out_of_scope),
 # is BAD_JSON — never a guessed action. So is a response with status
 # done that has no disposition (title+file) for a finding of the review
-# it answers; an unfinished one may list what it disposed of so far.
+# it answers, out-of-scope findings aside (one left out counts as
+# answered out_of_scope); an unfinished one may list what it disposed
+# of so far.
+#
+# checks.baseline, optional, lists ids of the objective's baseline —
+# <objective>/baseline, `B<n><TAB><description><TAB><reason>` lines the
+# session records through `objective baseline add`: failures already red
+# at the objective's base. `pass: true` with ids listed means every check
+# ran and the only red is exactly what those entries describe. The
+# objective is the rounds dir's grandparent (<objective>/phases/P<n>);
+# an id not in its baseline file, or any id with no such objective, is
+# BAD_JSON, so a response can never invent one.
 #
 # A review's findings split three ways:
 #   out of scope  fix_location exactly `another work item`, any severity:
@@ -83,11 +97,15 @@
 #     out-of-scope finding of review r      declines.md; a rejected
 #                                           dispute's fix rewrites
 #                                           responses/round-<r>.json
-#   review r gating, r >= 2, no           stalled r
-#     `continue r`, and gating(r) >=
-#     gating(r-1) or a gating title+file
-#     of review r is one a response
-#     before r marked `fixed`
+#   review r gating, r >= 2, no           stalled r, why=
+#     `continue r`, and any of:
+#     a gating title+file of review r is      reappeared
+#       one a response before r marked
+#       `fixed`
+#     gating(r) > gating(r-1)                 grew
+#     r >= rounds_stall_cap (5)               cap
+#     (the first that holds names the why; an equal or smaller count
+#     of new gating titles below the cap moves on)
 #   review r gating, no review r+1        review r+1
 #   review r clean, no review r+1         commit r
 #   otherwise                             on to round r+1
@@ -143,6 +161,7 @@
 #                   counts of the action's round's review — review r
 #                   for a round-r action, review r for `review r+1`,
 #                   none (0) at round 0 — never finding text
+#     why           `stalled` only: reappeared | grew | cap (above)
 #   On a failure the action file is left as it was.
 #
 # facts — read-only, for `objective phase-done`: the phase's report facts,
@@ -150,8 +169,11 @@
 #   key<TAB>value lines: declined (declines.md's settled rulings), rounds
 #   (the reviews' count), chfixed (`fixed` answers to gating findings of
 #   the review they answer), fixed_after (`fixed` titles of a response
-#   answering the last review), pass and commands (the latest response's
-#   checks), verdict (checks | unreviewed | unfixed — gating findings
+#   answering the last review), pass, baseline (its checks.baseline ids,
+#   `B1, B2`, empty when none), and commands (the latest response's
+#   checks), reviewers (who wrote reviews 1..M, from <dir>/reviewers:
+#   `codex` when one reviewer wrote every one, else `codex ×2, claude ×1`
+#   over the recorded ones; empty when none is recorded), verdict (checks | unreviewed | unfixed — gating findings
 #   left in the last review — | ok), then one
 #   cand<TAB><kind><TAB><title><TAB><file><TAB><detail> line per
 #   follow-up: the last review's out-of-scope findings, Medium/Low
@@ -179,6 +201,9 @@
 #                                   round N's review (a commit hook's fix,
 #                                   a reset commit), so `commit N` becomes
 #                                   `review N+1`, which records its tree
+#     reviewer N name  reviewers    reviewer<TAB><N><TAB><codex|claude> —
+#                                   the reviewer that wrote review N (the
+#                                   latest line for N counts)
 #   checks-override takes the failure it accepts from the oldest
 #   response whose red checks no override accepts yet — the one
 #   `fix-checks` names (BAD_ROUNDS when there is no response,
@@ -188,8 +213,8 @@
 #   these shapes back and ignores any other line, which then overrides
 #   or settles nothing. A declines line settles only when its last
 #   field is `— declined: ` and a non-empty reason, with no field after.
-#   Frame keys: rc, kind (checks-override|continue|decline|rereview),
-#   wrote (overrides|declines.md|trees).
+#   Frame keys: rc, kind (checks-override|continue|decline|rereview|
+#   reviewer), wrote (overrides|declines.md|trees|reviewers).
 #
 #   any subcommand:
 #     FAIL:<TAB><reason><TAB><detail>    exit 1
@@ -199,7 +224,11 @@
 # Sourced by orca.sh with the verb arguments in place; lib.sh is already
 # loaded.
 
-rounds_usage="usage: orca.sh rounds next <dir> | orca.sh rounds tree <dir> | orca.sh rounds facts <dir> | orca.sh rounds summary <findings-file> | orca.sh rounds record <dir> checks-override <reason> | orca.sh rounds record <dir> continue <N> <reason> | orca.sh rounds record <dir> decline <title> <file> <reason> | orca.sh rounds record <dir> rereview <N>"
+# The round from which every gating round is a stall unless continued.
+rounds_stall_cap=5
+rounds_why=""
+
+rounds_usage="usage: orca.sh rounds next <dir> | orca.sh rounds tree <dir> | orca.sh rounds facts <dir> | orca.sh rounds summary <findings-file> | orca.sh rounds record <dir> checks-override <reason> | orca.sh rounds record <dir> continue <N> <reason> | orca.sh rounds record <dir> decline <title> <file> <reason> | orca.sh rounds record <dir> rereview <N> | orca.sh rounds record <dir> reviewer <N> <codex|claude>"
 rounds_nl='
 '
 rounds_tab='	'
@@ -283,6 +312,43 @@ rounds_read_declines() {
   done <"$rounds_dir/declines.md"
 }
 
+# rounds_baseline_load — sets rounds_baseline_ids to the objective's
+# baseline ids ("\nB1\nB2\n"), read once: the objective is the rounds
+# dir's grandparent when the rounds dir sits in a phases/ directory
+# beside an objective.md; with no such objective, or no baseline file,
+# there are none.
+rounds_baseline_load() {
+  local obj line
+  [ -z "${rounds_baseline_ids:-}" ] || return 0
+  rounds_baseline_ids="$rounds_nl"
+  obj="$(dirname "$rounds_dir")"
+  [ "${obj##*/}" = phases ] || return 0
+  obj="$(dirname "$obj")"
+  [ -f "$obj/objective.md" ] && [ -f "$obj/baseline" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ $line =~ ^(B[1-9][0-9]*)$rounds_tab ]] || continue
+    rounds_baseline_ids="$rounds_baseline_ids${BASH_REMATCH[1]}$rounds_nl"
+  done <"$obj/baseline"
+}
+
+# rounds_check_baseline <label> <ids> — every id a response lists in
+# checks.baseline must be one of the objective's baseline entries, so an
+# implementer can never invent one: BAD_JSON otherwise.
+rounds_check_baseline() {
+  local id rest="$2"
+  [ -n "$rest" ] || return 0
+  [[ $rest =~ ^B[1-9][0-9]*(,B[1-9][0-9]*)*$ ]] \
+    || fail BAD_JSON "$1 lists checks.baseline '$rest' — each entry must be a baseline id (B<n>)"
+  rounds_baseline_load
+  while [ -n "$rest" ]; do
+    id="${rest%%,*}"
+    rounds_has "$rounds_baseline_ids" "$id" \
+      || fail BAD_JSON "$1 lists checks.baseline $id, which is not in the objective's baseline file — only the session records baseline entries"
+    [ "$rest" = "$id" ] && break
+    rest="${rest#*,}"
+  done
+}
+
 rounds_read_overrides() { # sets rounds_accepted (failure.b64 keys) and rounds_continues
   local line rest
   rounds_accepted="$rounds_nl"
@@ -301,20 +367,21 @@ rounds_read_overrides() { # sets rounds_accepted (failure.b64 keys) and rounds_c
 }
 
 # rounds_review <N> — sets rv_gating rv_minor rv_oos, rv_gating_keys
-# (the gating findings) and rv_other_keys (the minor and out-of-scope
-# ones), each key title<TAB>file, and rv_classes: one
+# (the gating findings), rv_other_keys (the minor and out-of-scope
+# ones), and rv_required_keys (every finding not out of scope: the ones
+# a done response must answer), each key title<TAB>file, and rv_classes: one
 # <class><TAB><key> line per finding in file order, the class oos |
 # settled | gating | medium | low.
 rounds_review() {
   local row key class
   rounds_parse "$rounds_dir/reviews/round-$1.json" 0 1 0
   rv_gating=0 rv_minor=0 rv_oos=0
-  rv_gating_keys="$rounds_nl" rv_other_keys="$rounds_nl" rv_all_keys="$rounds_nl" rv_classes=""
+  rv_gating_keys="$rounds_nl" rv_other_keys="$rounds_nl" rv_required_keys="$rounds_nl" rv_classes=""
   while IFS= read -r row; do
     [ -n "$row" ] || continue
     rounds_split "$row"
     key="$rounds_title$rounds_tab$rounds_file"
-    rv_all_keys="$rv_all_keys$key$rounds_nl"
+    [ "$rounds_loc" = "another work item" ] || rv_required_keys="$rv_required_keys$key$rounds_nl"
     if [ "$rounds_loc" = "another work item" ]; then
       class=oos
       rv_oos=$((rv_oos + 1))
@@ -338,8 +405,9 @@ EOF
 
 # rounds_response <N> — sets rs_pass (true|false), rs_failure (base64),
 # rs_status (done|needs_input|infeasible), rs_tree (the tree the response
-# says it checked, empty when it names none), rs_fixed_keys, and
-# rs_disputed_keys.
+# says it checked, empty when it names none), rs_baseline (its
+# checks.baseline ids, comma-joined, each one the objective's),
+# rs_fixed_keys, and rs_disputed_keys.
 rounds_response() {
   local row key head
   rounds_parse "$rounds_dir/responses/round-$1.json" 1 1 0
@@ -350,7 +418,10 @@ rounds_response() {
   rs_failure="${head%%"$rounds_tab"*}"
   head="${head#*"$rounds_tab"}"
   rs_status="${head%%"$rounds_tab"*}"
-  rs_tree="${head#*"$rounds_tab"}"
+  head="${head#*"$rounds_tab"}"
+  rs_tree="${head%%"$rounds_tab"*}"
+  rs_baseline="${head#*"$rounds_tab"}"
+  rounds_check_baseline "responses/round-$1.json" "$rs_baseline"
   rs_fixed_keys="$rounds_nl" rs_disputed_keys="$rounds_nl" rs_all_keys="$rounds_nl"
   while IFS= read -r row; do
     case "$row" in pass"$rounds_tab"*|'') continue ;; esac
@@ -427,7 +498,7 @@ rounds_emit() {
   fi
   rounds_guard_target "$rounds_dir/action"
   frame="$(emit_frame rc=0 "action=$1" "round=$2" "gating=$rounds_gating" \
-    "minor=$rounds_minor" "out_of_scope=$rounds_oos")"
+    "minor=$rounds_minor" "out_of_scope=$rounds_oos" ${rounds_why:+"why=$rounds_why"})"
   tmp="$(mktemp "$rounds_dir/.action.XXXXXX" 2>/dev/null)" \
     || fail WRITE_ERROR "could not create a temp file in $rounds_dir"
   if ! printf '%s\n' "$frame" >"$tmp" 2>/dev/null || ! mv -f "$tmp" "$rounds_dir/action" 2>/dev/null; then
@@ -519,7 +590,7 @@ rounds_worktree() {
 rounds_next() {
   local p m n r fixed_before="$rounds_nl"
   local -a rounds_rv_gating rounds_rv_minor rounds_rv_oos rounds_rv_gating_keys rounds_rv_other_keys
-  local -a rounds_rs_status rounds_rs_pass rounds_rs_failure rounds_rs_fixed rounds_rs_disputed rounds_rs_all rounds_rv_all
+  local -a rounds_rs_status rounds_rs_pass rounds_rs_failure rounds_rs_fixed rounds_rs_disputed rounds_rs_all rounds_rv_required
   rounds_last responses 0; p="$rounds_last_n"
   rounds_last reviews 1; m="$rounds_last_n"
   rounds_gating=0 rounds_minor=0 rounds_oos=0
@@ -545,12 +616,13 @@ rounds_next() {
     rounds_review "$n"
     rounds_rv_gating[n]="$rv_gating" rounds_rv_minor[n]="$rv_minor" rounds_rv_oos[n]="$rv_oos"
     rounds_rv_gating_keys[n]="$rv_gating_keys" rounds_rv_other_keys[n]="$rv_other_keys"
-    rounds_rv_all[n]="$rv_all_keys"
+    rounds_rv_required[n]="$rv_required_keys"
   done
-  # A finished response answers every finding of the review it answers.
+  # A finished response answers every finding of the review it answers;
+  # an out-of-scope one it leaves out counts as answered out_of_scope.
   for ((n = 1; n <= p; n++)); do
     [ "${rounds_rs_status[n]}" = 'done' ] || continue
-    rounds_unanswered "${rounds_rv_all[n]}" "${rounds_rs_all[n]}" \
+    rounds_unanswered "${rounds_rv_required[n]}" "${rounds_rs_all[n]}" \
       && fail BAD_JSON "responses/round-$n.json is done but has no disposition for '${rounds_missing%%"$rounds_tab"*}' (${rounds_missing#*"$rounds_tab"}) of reviews/round-$n.json — every finding needs one, by its title and file"
   done
 
@@ -572,10 +644,14 @@ rounds_next() {
     fi
     if [ "${rounds_rv_gating[r]}" -gt 0 ]; then
       if [ "$r" -ge 2 ] && ! rounds_has "$rounds_continues" "$r"; then
-        if [ "${rounds_rv_gating[r]}" -ge "${rounds_rv_gating[r - 1]}" ] \
-          || rounds_reappeared "${rounds_rv_gating_keys[r]}" "$fixed_before"; then
-          rounds_stop stalled "$r" "$r"
+        if rounds_reappeared "${rounds_rv_gating_keys[r]}" "$fixed_before"; then
+          rounds_why=reappeared
+        elif [ "${rounds_rv_gating[r]}" -gt "${rounds_rv_gating[r - 1]}" ]; then
+          rounds_why=grew
+        elif [ "$r" -ge "$rounds_stall_cap" ]; then
+          rounds_why=cap
         fi
+        [ -z "$rounds_why" ] || rounds_stop stalled "$r" "$r"
       fi
       [ "$r" -eq "$m" ] && rounds_stop review $((r + 1)) "$r"
     else
@@ -605,6 +681,7 @@ rounds_facts_awk='
 BEGIN { FS = "\t" }
 $1 == "V" { r = $2 + 0; i = ++vn[r]; vclass[r, i] = $3; vkey[r, i] = $4 "\t" $5; vtitle[r, i] = $4; vfile[r, i] = $5; next }
 $1 == "S" && $3 == "pass" { pass[$2 + 0] = $4; next }
+$1 == "S" && $3 == "baseline" { if ($2 + 0 == P) baseline = $4; next }
 $1 == "S" && $3 == "finding" {
   r = $2 + 0; i = ++sn[r]
   skey[r, i] = $4 "\t" $5; stitle[r, i] = $4; sfile[r, i] = $5; sout[r, i] = $6; sreason[r, i] = $7
@@ -632,6 +709,7 @@ END {
   print "chfixed\t" chfixed + 0
   print "fixed_after\t" fixed_after
   print "pass\t" pass[P]
+  print "baseline\t" baseline
   print "commands\t" commands
   print "verdict\t" verdict
   for (i = 1; i <= vn[M]; i++)
@@ -651,7 +729,7 @@ END {
 }'
 
 rounds_facts() {
-  local p m n row stream=""
+  local p m n row baseline stream=""
   rounds_last responses 0; p="$rounds_last_n"
   [ "$p" -ge 0 ] || fail BAD_ROUNDS "$rounds_dir/responses/round-0.json is missing — the phase never ran"
   rounds_last reviews 1; m="$rounds_last_n"
@@ -669,7 +747,11 @@ EOF
     while IFS= read -r row; do
       case "$row" in
         '') continue ;;
-        pass"$rounds_tab"*) row="${row#pass"$rounds_tab"}"; row="pass$rounds_tab${row%%"$rounds_tab"*}" ;;
+        pass"$rounds_tab"*)
+          baseline="${row##*"$rounds_tab"}"
+          rounds_check_baseline "responses/round-$n.json" "$baseline"
+          stream="${stream}S$rounds_tab$n${rounds_tab}baseline$rounds_tab${baseline//,/, }$rounds_nl"
+          row="${row#pass"$rounds_tab"}"; row="pass$rounds_tab${row%%"$rounds_tab"*}" ;;
         command"$rounds_tab"* | followup"$rounds_tab"*) ;;
         *)
           rounds_split "$row"
@@ -681,7 +763,26 @@ $rounds_rows
 EOF
   done
   printf 'declined\t%s\n' "$rounds_declined"
+  printf 'reviewers\t%s\n' "$(rounds_reviewers "$m")"
   printf '%s' "$stream" | LC_ALL=C awk -v M="$m" -v P="$p" "$rounds_facts_awk"
+}
+
+# rounds_reviewers <M> — who wrote reviews 1..M, from <dir>/reviewers:
+# one name when it wrote every one, else `name ×n` per recorded name in
+# the order first seen; empty when nothing is recorded.
+rounds_reviewers() {
+  [ -f "$rounds_dir/reviewers" ] || return 0
+  LC_ALL=C awk -F'\t' -v M="$1" '
+    NF == 3 && $1 == "reviewer" && $2 ~ /^[1-9][0-9]*$/ && $2 + 0 <= M && ($3 == "codex" || $3 == "claude") { who[$2 + 0] = $3 }
+    END {
+      for (r = 1; r <= M; r++) if (r in who) {
+        if (!(who[r] in c)) order[++k] = who[r]
+        c[who[r]]++; total++
+      }
+      if (k == 1 && total == M) { print order[1]; exit }
+      for (i = 1; i <= k; i++) out = out (i > 1 ? ", " : "") order[i] " \303\227" c[order[i]]
+      print out
+    }' "$rounds_dir/reviewers"
 }
 
 rounds_summary() { # <file> <max>
@@ -749,6 +850,12 @@ rounds_record() { # <kind> <args...>
       rounds_guard_target "$rounds_dir/trees"
       rounds_has_drift "$1" || rounds_append trees "drift$rounds_tab$1"
       emit_frame rc=0 kind=rereview wrote=trees ;;
+    reviewer)
+      [ $# -eq 2 ] || fail BAD_ARGS "$rounds_usage"
+      [[ $1 =~ ^[1-9][0-9]{0,5}$ ]] || fail BAD_ARGS "reviewer takes a review round number, got '$1'"
+      case "$2" in codex | claude) ;; *) fail BAD_ARGS "reviewer names codex or claude, got '$2'" ;; esac
+      rounds_append reviewers "reviewer$rounds_tab$1$rounds_tab$2"
+      emit_frame rc=0 kind=reviewer wrote=reviewers ;;
     decline)
       [ $# -eq 3 ] && [ -n "$3" ] || fail BAD_ARGS "$rounds_usage"
       rounds_append declines.md "- $(rounds_plain "$1")${rounds_tab}· $(rounds_plain "$2")${rounds_tab}— declined: $(rounds_plain "$3")"

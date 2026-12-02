@@ -238,17 +238,31 @@ findings_with() {
 @test "response=1: checks.pass, the base64 failure, and the status print first, ahead of the rows" {
   run findings_with "-v response=1" '{"checks":{"commands":[],"pass":false,"failure":"x\ny"},"findings":[{"title":"t","file":null,"outcome":"fixed","reason":"r"}],"followups":[],"status":"done","questions":[]}'
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'pass\tfalse\t%s\tdone\t\ngating\t\t\tfixed\t%s' "$(printf 'x\ny' | base64)" "$(printf t | base64)")" ]
+  [ "$output" = "$(printf 'pass\tfalse\t%s\tdone\t\t\ngating\t\t\tfixed\t%s' "$(printf 'x\ny' | base64)" "$(printf t | base64)")" ]
   run findings_with "-v response=1" '{"questions":["q"],"status":"needs_input","followups":[{"title":"later","file":null,"why":"w","extra":[1]},{"why":"w2","file":"a.sh","title":"t2"}],"findings":[],"extra":1,"checks":{"failure":"","pass":true,"commands":["bats"]}}'
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'pass\ttrue\t\tneeds_input\t')" ]
+  [ "$output" = "$(printf 'pass\ttrue\t\tneeds_input\t\t')" ]
   run findings_with "-v response=1" '{"checks":{"commands":[],"pass":true,"failure":""},"findings":[],"followups":[],"status":"infeasible","questions":[]}'
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'pass\ttrue\t\tinfeasible\t')" ]
+  [ "$output" = "$(printf 'pass\ttrue\t\tinfeasible\t\t')" ]
   # the tree the response checked, a 40- or 64-digit id, rides as the fifth column
   run findings_with "-v response=1" '{"checks":{"commands":[],"pass":true,"failure":""},"findings":[],"followups":[],"status":"done","questions":[],"tree":"4b825dc642cb6eb9a060e54bf8d69288e0bc4ff1"}'
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'pass\ttrue\t\tdone\t4b825dc642cb6eb9a060e54bf8d69288e0bc4ff1')" ]
+  [ "$output" = "$(printf 'pass\ttrue\t\tdone\t4b825dc642cb6eb9a060e54bf8d69288e0bc4ff1\t')" ]
+}
+
+@test "response=1: checks.baseline rides as the sixth column, comma-joined; absent or empty is empty" {
+  local rest='"findings":[],"followups":[],"status":"done","questions":[]'
+  run findings_with "-v response=1" "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":[\"B1\",\"B3\"]},$rest}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'pass\ttrue\t\tdone\t\tB1,B3')" ]
+  run findings_with "-v response=1" "{\"checks\":{\"baseline\":[],\"commands\":[],\"pass\":true,\"failure\":\"\"},$rest}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'pass\ttrue\t\tdone\t\t')" ]
+  # control bytes in an id become spaces, so the line stays one line
+  run findings_with "-v response=1" "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":[\"B\\t1\"]},$rest}"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'pass\ttrue\t\tdone\t\tB 1')" ]
 }
 
 @test "response=1: an incomplete, repeated, or mistyped response — element types included — fails with no output" {
@@ -289,6 +303,11 @@ findings_with() {
     "{\"checks\":{\"commands\":[42],\"pass\":true,\"failure\":\"\"},\"findings\":[],$rest}" \
     "{\"checks\":{\"commands\":[\"ok\",null],\"pass\":true,\"failure\":\"\"},\"findings\":[],$rest}" \
     "{\"checks\":{\"commands\":[[\"nested\"]],\"pass\":true,\"failure\":\"\"},\"findings\":[],$rest}" \
+    "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":\"B1\"},\"findings\":[],$rest}" \
+    "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":[1]},\"findings\":[],$rest}" \
+    "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":null},\"findings\":[],$rest}" \
+    "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":[\"\"]},\"findings\":[],$rest}" \
+    "{\"checks\":{\"commands\":[],\"pass\":true,\"failure\":\"\",\"baseline\":[\"B1\"],\"baseline\":[]},\"findings\":[],$rest}" \
     "{$ok_checks,\"findings\":[],\"followups\":[],\"status\":\"done\",\"questions\":[42]}" \
     "{$ok_checks,\"findings\":[],\"followups\":[],\"status\":\"done\",\"questions\":[\"q\",{}]}" \
     "{$ok_checks,\"findings\":[],\"followups\":[null],\"status\":\"done\",\"questions\":[]}" \

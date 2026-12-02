@@ -88,13 +88,14 @@ Pass the Bash tool an explicit **`timeout` of 1200000** (20 minutes). The verb c
 The verb runs Codex read-only with `<worktree>` as its working root, enforces the findings schema, and writes the payload to the artifact path itself, byte for byte — there is no transcription step, so nothing you do can corrupt it. It always prints one frame. Read `status` from that frame:
 
 - `status=ok` — the payload is on disk. Continue to the next section.
-- `status=timeout | exec_failed | no_output | bad_payload` — the review failed and **nothing was written**. The frame's `tail.b64` is the last 4 KB of Codex's own output, base64; decode it only far enough to name the cause.
+- `status=timeout | usage_limit | exec_failed | no_output | bad_payload` — the review failed and **nothing was written**. The frame's `tail.b64` is the last 4 KB of Codex's own output, base64; decode it only far enough to name the cause.
 
 Retry by failure class, and only a failure that produced no review:
 
 - `exec_failed` and `no_output` may be re-run at most **twice** — these are the transient classes (a dropped connection, an auth blip).
 - `timeout` may be re-run at most **once**: each timeout burns a full twenty minutes, and the workflow retries this whole agent anyway.
 - `bad_payload` is **never** retried. Codex answered and the answer was not a review; re-rolling it is not a fix.
+- `usage_limit` is **never** retried: Codex's account hit its usage or rate limit, and every retry before the reset fails the same way. Return `written: false` with a reason that starts `usage_limit:` and says until when — `usage_limit: Codex is out until <time>`, the time decoded from the frame's `reset.b64`, or `until its limit resets` when that is empty.
 
 A typed `FAIL:` line instead of a frame is misuse — bad arguments, or no `codex` on PATH. Never retry it: return `written: false` with that line's reason.
 

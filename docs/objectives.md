@@ -39,6 +39,8 @@ Objectives need the bare-repo-with-worktrees layout but not bypass mode: the ses
 ├── phases.md              # P-entries — installed by plan-accept / phase-add, states set by the verbs
 ├── report.md              # rendered by phase-done, phase-block, and verify-done
 ├── followups              # the ledger behind the report's follow-up ids
+├── baseline               # failures known red at the objective's base — objective baseline add
+├── taints                 # the ledger of what turned the deliverable unverified
 ├── owner                  # the session driving it
 ├── archiving              # an archive's decision, written before anything is removed
 ├── archived               # present once archived
@@ -57,6 +59,7 @@ Objectives need the bare-repo-with-worktrees layout but not bypass mode: the ses
     ├── reviews/round-<N>.json     # reviewer findings, N from 1
     ├── responses/round-<N>.json   # implementer dispositions, N from 0 (0 = the initial implement)
     ├── trees              # the tree each review and response was of, and recorded drifts
+    ├── reviewers          # which reviewer wrote each review round
     ├── worktree           # the work tree the round engine guards
     ├── declines.md        # settled declines (user rulings)
     ├── overrides          # recorded checks overrides and stall continues
@@ -99,7 +102,7 @@ Every file is line-oriented: the verbs read only `## ` headings and `**Key:**` l
 **Extends:** <what it adds beyond the idea>      (only when it does)
 ```
 
-Ids continue the sequence and are never reused. `**Extends:**` marks a decided entry that takes on work the objective's idea does not ask for; the verbs ignore it. A state that is neither `decided` nor `deferred` counts as open. A `deferred` decision is left out of the current pass: no phase realizes it.
+Ids continue the sequence and are never reused: the session appends each new entry through `objective decision-add <dir> <file|->`, which takes the entry with a `## — <question>` heading, assigns the next `D<n>`, and checks its `**State:**` line (`BAD_ENTRY` otherwise); settling an entry is an edit in place. `**Extends:**` marks a decided entry that takes on work the objective's idea does not ask for; the verbs ignore it. A state that is neither `decided` nor `deferred` counts as open. A `deferred` decision is left out of the current pass: no phase realizes it.
 
 ### `phases.md`
 
@@ -134,7 +137,7 @@ An objective's state is never stored. `objective list` derives it from the files
 | `blocked` | a phase is `blocked` |
 | `discussing` | a decision is open, or there are no phases |
 | `ready` | a phase is `pending` |
-| `landed` | every phase done, and the branch moved past its base commit and is merged into the trunk |
+| `landed` | every phase done, and the branch moved past its base commit and is merged into the trunk, or into the trunk's upstream remote-tracking ref |
 | `verify` | every phase done, and no final verification covers the last phase: the report's `**Final verification:**` line is missing or names an earlier one |
 | `idle` | every phase done and its final verification recorded, pass or fail |
 
@@ -181,9 +184,9 @@ A session started in a worktree — your default worktree, usually — drives an
 
 Planning turns the decided work into sequential phases and ends at one confirmation.
 
-1. **Plan.** `orca:phases` explores the worktree read-only and writes `plan/proposed.md` — the whole next `phases.md`. Done phases, and blocked phases whose decision is still undecided, are copied byte for byte; a blocked phase whose decision is now decided is rewritten as pending under its own id; pending phases may be kept, rewritten, reordered, or dropped; new phases continue the id sequence. For every pending phase in the proposal it also writes `plan/notes/P<n>.md`, its exploration notes: `# Exploration: P<n> — <title>` (the phase's heading text), an `**Explored at:**` line naming the worktree HEAD it explored, then `## Read first`, `## Seams and callers`, `## Gotchas`, and `## Rejected`, each omitted when empty — pointers and conclusions, no implementation code. The notes are advisory: the check, the plan review, and the confirmation never read them. A phase that was attempted cannot be dropped while its work may remain — the worktree dirty, or the branch past that phase's base (`PLAN_DROPS_WORK`): it is kept, rewritten to finish or undo that work, or reverted first.
+1. **Plan.** `orca:phases` explores the worktree read-only and writes `plan/proposed.md` — the whole next `phases.md`, with every phase the outcome and the decided entries need, each one small, reviewable change. Done phases, and blocked phases whose decision is still undecided, are copied byte for byte; a blocked phase whose decision is now decided is rewritten as pending under its own id; pending phases may be kept, rewritten, reordered, or dropped; new phases continue the id sequence. For every pending phase in the proposal it also writes `plan/notes/P<n>.md`, its exploration notes: `# Exploration: P<n> — <title>` (the phase's heading text), an `**Explored at:**` line naming the worktree HEAD it explored, then `## Read first`, `## Seams and callers`, `## Gotchas`, and `## Rejected`, each omitted when empty — pointers and conclusions, no implementation code. The notes are advisory: the check, the plan review, and the confirmation never read them. A phase that was attempted cannot be dropped while its work may remain — the worktree dirty, or the branch past that phase's base (`PLAN_DROPS_WORK`): it is kept, rewritten to finish or undo that work, or reverted first.
 2. **Check.** `objective plan-accept <dir> --check` validates the proposal without installing it. A broken rule is typed — `PLAN_REWRITES_DONE`, `PLAN_BAD_ID`, `PLAN_BAD_PHASE`, `PLAN_UNDECIDED`, `PLAN_DROPS_WORK`, plus `DECISION_OPEN`, `PHASE_ACTIVE`, `NO_PLAN` — and goes back to the planner once.
-3. **Review.** Secrets are stripped from the worktree, a fresh `orca:phases-review-codex` or `orca:phases-review-claude` (the configured or detected reviewer) attacks the proposal against `objective.md`, `decisions.md`, and the code at the worktree's HEAD, and secrets are put back. Findings land at `plan/review-<n>.json`. Critical/High findings get exactly one revise round by the planner, then the check again — no re-review. A reviewer that fails twice fails open: the plan goes to the confirmation unreviewed, with the reason.
+3. **Review.** Secrets are stripped from the worktree, a fresh `orca:phases-review-codex` or `orca:phases-review-claude` (the configured or detected reviewer) attacks the proposal against `objective.md`, `decisions.md`, and the code at the worktree's HEAD, and secrets are put back. Findings land at `plan/review-<n>.json`. Critical/High findings get exactly one revise round, sent to the planner that wrote the proposal so it revises with its exploration still in hand — a fresh planner, reading its earlier notes first, only when that one is gone — then the check again, with no re-review. A reviewer that fails twice fails open: the plan goes to the confirmation unreviewed, with the reason.
 4. **Confirm.** The user sees the proposed phases (id, title, acceptance count, from the check's frame), the planner's notes, and the review's remaining findings by severity and title (`rounds summary`). Yes → `objective plan-accept <dir>` installs it as `phases.md` and removes the proposal; a blocked phase the plan keeps starts over (below). Changes → back to the discussion, written as decisions, then a new pass. Not now → the proposal stays and the objective lists as `planning`.
 
 ## The phase loop
@@ -203,17 +206,21 @@ The session runs pending phases in file order, one at a time. It never edits cod
 | `review N` | runs review round N |
 | `fix N` | sends a fix request for review N, a re-review to follow |
 | `fix-minor N` | sends a fix request for review N's Medium/Low findings, no re-review to follow |
-| `fix-checks N` | sends a checks request; when the same failure persists, asks the user to carry on with it red (`rounds record … checks-override`) or stop |
+| `fix-checks N` | sends a checks request; when the same failure persists, asks the user: accept it as known red at base for the whole objective (`objective baseline … add`, offered when the implementer's notes say it is red at the base too), carry on with it red for this phase (`rounds record … checks-override`), or stop |
 | `ask-questions N` | puts the implementer's questions to the user and sends the answer back |
 | `ask-disputes N` | puts each disputed Critical/High to the user: decline it (`rounds record … decline`) or have it fixed |
-| `stalled N` | from round 2, the gating count did not shrink or a `fixed` finding came back: the user chooses continue (`rounds record … continue N`), commit anyway, or stop |
+| `stalled N` | from round 2, a `fixed` finding came back (`why=reappeared`), the gating count grew (`why=grew`), or the round is 5 or later (`why=cap`): the user chooses continue (`rounds record … continue N`), commit anyway, or stop. An equal or smaller count of new gating findings below round 5 moves on to the next review |
 | `infeasible N` | tells the user why; the phase blocks on a new open decision |
 | `drifted N` | the work tree changed since round N's last file (edits while the session was stopped): sends a revalidation request for round N — targeted checks and dispositions over the current tree — after which a review follows before any commit |
 | `commit N` | takes the snapshot and sends the commit request |
 
-The round engine guards the tree: it records the tree each review was asked for (`trees`, against the phase's `worktree` file), and each response carries the tree its checks were of (`tree`, from `rounds tree`), and a work tree that no longer matches the latest one is `drifted N` until the implementer answers that round again over the tree as it is, and a review is required before the round commits. Findings routed to `another work item` never gate a round and never reach the implementer as work; an unknown severity gates. There is no round cap — the stall rule is the brake. A malformed or missing round file is a typed failure (`BAD_JSON`, `BAD_ROUNDS`), never a guessed action. The verb's full rules are in its header, `scripts/verbs/rounds.sh`.
+The round engine guards the tree: it records the tree each review was asked for (`trees`, against the phase's `worktree` file), and each response carries the tree its checks were of (`tree`, from `rounds tree`), and a work tree that no longer matches the latest one is `drifted N` until the implementer answers that round again over the tree as it is, and a review is required before the round commits. Findings routed to `another work item` never gate a round and never reach the implementer as work — a response may leave them out, and the reviewer never raises one again that a response marked `out_of_scope`, unless the change has since grown into the code it names; an unknown severity gates. There is no hard round cap — the stall rule is the brake: from round 5 every round with gating findings asks the user, who may continue it one round at a time. A malformed or missing round file is a typed failure (`BAD_JSON`, `BAD_ROUNDS`), never a guessed action. The verb's full rules are in its header, `scripts/verbs/rounds.sh`.
 
-Every ruling the user makes on the spot — an answer, a dispute settled either way, a stall's continue or commit anyway — is recorded twice: by `rounds record` where one applies, and as a decided entry in `decisions.md`.
+Every ruling the user makes on the spot — an answer, a dispute settled either way, a red check accepted, a stall's continue or commit anyway — is recorded twice: by `rounds record` or `objective baseline add` where one applies, and as a decided entry in `decisions.md`.
+
+### The baseline
+
+A check already red at the objective's base is not any phase's to fix. Accepted as known red at base, it is recorded once for the whole objective in `baseline`, one `B<n><TAB><description><TAB><reason>` line per failure — the check and what in it is red, in stable terms — by `objective baseline <dir> add "<description>" "<reason>"`; ids run from `B1` and are never reused. Every implementer and the final verifier are given its path (`Baseline:`), whether or not it exists yet. A red check whose failure is exactly an entry's — the same check, the same failing items, nothing new — is reported as `checks.pass: true` with the entry's id in `checks.baseline`, and counts as a pass: the phase's report entry reads `Checks: pass (known red at base: B1) — …`, and the deliverable state stays `verified`. Anything else red stays `pass: false`. Only the session records entries: a response naming an id the file does not hold is `BAD_JSON`. A checks override, by contrast, accepts one failure for one phase. `objective digest` counts the entries.
 
 ## The final verification
 
@@ -221,7 +228,7 @@ Once no phase is left to take and the state reads `verify`, the loop runs a fina
 
 1. Refuses a dirty worktree (`dirty`): it verifies the committed tip only.
 2. Runs the repository's full checks.
-3. Checks every done phase's acceptance lines against the tip. A line that no longer holds is a **regression**, and so is every red check, except one the user accepted with a checks override during a phase (noted as **accepted**).
+3. Checks every done phase's acceptance lines against the tip. A line that no longer holds is a **regression**, and so is every red check, except one the user accepted with a checks override during a phase (noted as **accepted**) or one a baseline entry describes exactly (listed as **known red at base**; an entry now green is noted in a line).
 4. Checks whether the phases together deliver `objective.md`'s outcome. A shortfall no phase's acceptance line covered is a **gap**: work the plan never had.
 5. Writes `verify/after-P<n>.md`, and, when there are regressions, one fix phase block (`**Source:** verify`) in `verify/fix-after-P<n>.md`. It never edits code.
 
@@ -234,7 +241,7 @@ The session then acts on the verdict:
 | `fail` after a fix phase, or with gaps only | asks you: fix it again, discuss (gaps become decisions, then a replan), accept, or stop |
 | `dirty` | says so; the state stays `verify` |
 
-Accepting regressions records `objective verify-done <dir> fail "<why>"`, which turns the deliverable `unverified`. Accepting gaps only records a pass. Stopping records nothing, and `/orca:open` runs the verification again. Every ruling is recorded as a decision. `verify-done` writes the report's `**Final verification:** <pass|fail> after P<n> (<sha>)` line, which ends the `verify` state until a phase is added after `P<n>`.
+Accepting regressions records `objective verify-done <dir> fail "<why>"`, which turns the deliverable `unverified` until a later verification passes. Accepting gaps only records a pass. Stopping records nothing, and `/orca:open` runs the verification again. Every ruling is recorded as a decision. `verify-done` writes the report's `**Final verification:** <pass|fail> after P<n> (<sha>)` line, which ends the `verify` state until a phase is added after `P<n>`.
 
 ## Blocks and replanning
 
@@ -253,17 +260,18 @@ A blocked phase the accepted plan keeps **starts over**, and runs before every p
 
 **Deliverable:** `feature/<slug>`
 **Deliverable state:** verified | unverified — P2 (a1b2c3d) committed <why>
+(was unverified — P2 (a1b2c3d) committed <why>; restored by final verification after P4 (e5f6a7b))      (once restored)
 **Final verification:** pass after P4 (e5f6a7b) | fail after P4 (e5f6a7b) — <why>
 
 ## Phases
 
 ### P2 — <title> — a1b2c3d
 - Decisions: D1, D3
-- Review: codex, 3 rounds, Critical/High fixed 4
+- Review: codex, 3 rounds, Critical/High fixed 4     (codex ×2, claude ×1, … when the reviewer varied)
 - Fixed after the last review: <titles>        (omitted when none)
 - Declined: <title — reason; …>                (omitted when none)
 - Follow-ups: F4, F5                           (omitted when none)
-- Checks: pass | fail — <commands>
+- Checks: pass | pass (known red at base: B1, B2) | fail — <commands>
 
 ## Blocked
 
@@ -280,7 +288,7 @@ None | P4 — waiting on D7: <question>
 git merge --no-ff feature/<slug>
 ```
 
-- **Deliverable state** starts `verified` and only goes down: a phase committed with red checks in its latest response, with gating findings left in its last review (a stall's commit anyway), or with no review turns it `unverified`, naming the phase, and so does a final verification accepted as failed. An `unverified` line is never touched again.
+- **Deliverable state** starts `verified`. A phase committed with red checks in its latest response, with gating findings left in its last review (a stall's commit anyway), or with no review turns it `unverified`, naming the phase, and so does a final verification accepted as failed; the first reason stays on the line. Each such event is also appended to `taints` (`<P<n>|final|archive><TAB><kind><TAB><sha>`, the kind `checks`, `unfixed`, `unreviewed`, `verify-fail`, or `archive`). A final verification that passes restores `verified` when every taint is `checks` or `verify-fail` — exactly what it re-checks — and keeps one `(was unverified …; restored by …)` line under it. Gating findings left unfixed, an unreviewed phase, and work archive set aside are permanent, and so is an `unverified` state with no `taints` file (an objective from before the ledger).
 - **Final verification** is written by `verify-done` only, and names the last phase at the time. A phase added later makes it stale, and the objective reads `verify` again.
 - **Follow-ups** come from each phase: the last review's `another work item` findings, Medium/Low findings the implementer left declined, and the implementer's `followups[]` (gaps it left on purpose). Ids come from the `followups` ledger: a title and file already listed keeps its id, and no id is given twice. A follow-up is **taken** — no longer counted open — once a decision's `**Source:**` cites it (`**Source:** F4`); the list itself is never edited.
 
@@ -288,7 +296,7 @@ git merge --no-ff feature/<slug>
 
 `/orca:open [slug]` lists the objectives and offers the newest — or one this session already owns — never forcing the choice. Another live session's objective is never taken; one whose owner has ended is taken over without asking, and the session says so in a line. An archived or abandoned one is restored with `/orca:archive --undo` first.
 
-`orca:objective-open` runs `objective open`, which claims it and arrives in its worktree, re-adding it when it is gone; a worktree at the saved path on another branch, detached, or not this repository's is `WORKTREE_MISMATCH` (as in `phase-start`). The agent then checks the config and the reviewer and returns one compact object. A session started in a worktree moves into the objective's worktree, leaving another objective's first ([Where the session stands](#where-the-session-stands)). The session then reads `objective digest <dir>` — at most 40 lines, whatever the objective's size: title and outcome, state, worktree (clean, dirty, absent) and branch, decision counts with the open ones listed, one line per phase (the active one always, then the other unfinished ones), the active phase's last action, open follow-ups by count, and the last report entry's heading. The digest is the session's whole starting context; an entry is read only when the conversation turns to it. A route into the phase loop (`active`, or `ready` and run now) provisions nothing at open — the loop's phase start does it; every other route spawns `orca:provision` in the background as a warm-up.
+`orca:objective-open` runs `objective open`, which claims it and arrives in its worktree, re-adding it when it is gone; a worktree at the saved path on another branch, detached, or not this repository's is `WORKTREE_MISMATCH` (as in `phase-start`). The agent then checks the config and the reviewer and returns one compact object. A session started in a worktree moves into the objective's worktree, leaving another objective's first ([Where the session stands](#where-the-session-stands)). The session then reads `objective digest <dir>` — at most 40 lines, whatever the objective's size: title and outcome, state, worktree (clean, dirty, absent) and branch, decision counts with the open ones listed, one line per phase (the active one always, then the other unfinished ones), the active phase's last action, the final verification on record, the baseline's entries by count and id, open follow-ups by count, and the last report entry's heading. The digest is the session's whole starting context; an entry is read only when the conversation turns to it. A route into the phase loop (`active`, or `ready` and run now) provisions nothing at open — the loop's phase start does it; every other route spawns `orca:provision` in the background as a warm-up.
 
 Routing by state:
 

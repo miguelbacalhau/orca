@@ -11,17 +11,19 @@ Orca never removes a finished run's record. That is the right default — a run'
 
 This skill closes that loop. It is the counterpart to `/orca:status`: status renders the picture and prescribes, this skill performs the retirement — removing a landed run's git footprint (its `orca-*` worktrees and `feature/<slug>` branches) and writing an `archived` marker beside its `report.md`.
 
-**What archiving keeps.** The run directory — spec, plans, reviews, report — is untouched; so is every commit, since the gate only passes when each removed branch is already reachable from the trunk. Nothing outside the run's own footprint is touched: not the trunk, not the user's branches, not the main worktree, not any remote. The marker records every removed branch's tip, so `--undo` recreates them exactly.
+**What archiving keeps.** The run directory — spec, plans, reviews, report — is untouched; so is every commit, since the gate only passes when each removed branch is already reachable from the trunk. Nothing outside the run's own footprint is touched: not the trunk, not the user's branches, not the main worktree, not any remote. The scan's one fetch refreshes the trunk's remote-tracking ref and nothing else: it writes no branch and no remote, and pushes nothing. The marker records every removed branch's tip, so `--undo` recreates them exactly.
 
 ## Step 1: Scan
 
 One call, from anywhere in the repository:
 
 ```bash
-bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh triage archive --scan
+bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh triage archive --scan --fetch
 ```
 
-Read-only, exit 0 always (`FAIL: NOT_GIT` → nothing here to archive; say so and stop). Line types, all TAB-separated:
+Exit 0 always (`FAIL: NOT_GIT` → nothing here to archive; say so and stop). `--fetch` first refreshes the trunk's upstream remote-tracking ref once, so work merged on the remote but not yet pulled reads as landed — a branch merged into the trunk or into its upstream passes. Line types, all TAB-separated:
+
+- `FETCH:<TAB>ok|failed|none<TAB><detail>` — first. `failed` → one line saying the remote could not be reached (the detail, briefly), and the scan went on against the local refs; `ok` and `none` say nothing.
 
 - `ARCHIVABLE:<TAB><run-dir><TAB><evidence>` — every gate passed. The evidence is the script's own sentence; render it, never embellish it. It is followed by the footprint the archive will remove:
   - `PRUNE:<TAB><run-dir><TAB>worktree|branch<TAB><path|name>` — one line per worktree and branch. These are what the user consents to; render every one.
@@ -85,7 +87,7 @@ bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective list . --all
 
 One `OBJECTIVE:` line per objective, TAB-separated: dir, slug, state, `open:`, `pending:`, `blocked:`, `followups:`, `owner:`. `archived` and `abandoned` are already retired — count them with the archived runs. The rest:
 
-- **`landed`** — every phase done and the branch merged into the trunk. Present it with the archivable runs: archiving removes its worktree (`<repo-root>/orca-<slug>`) and branch (`feature/<slug>`), and keeps its directory.
+- **`landed`** — every phase done and the branch merged into the trunk or its upstream. Present it with the archivable runs: archiving removes its worktree (`<repo-root>/orca-<slug>`) and branch (`feature/<slug>`), and keeps its directory.
 - **Any other state** — not landed. Never offered unprompted: abandoning is the user's call. When the argument or the user names one, prepare the abandon confirmation below.
 - **`owner:live`** or **`owner:unknown`** — another session drives it (`unknown`: another machine, maybe). It cannot be archived from here; say which, and that it can be once that session has ended (exit or `/clear` ends it). `owner:mine`, `owner:stale` (the owning session has ended), and `owner:none` are fine.
 

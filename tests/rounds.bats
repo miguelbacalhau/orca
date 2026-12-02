@@ -35,22 +35,25 @@ review() {
 
 # response <N> <true|false> [disposition...] — responses/round-<N>.json;
 # red checks carry $FAILURE (default "suite red"), green ones ""; the
-# status is $STATUS (default done), with one question unless done.
+# status is $STATUS (default done), with one question unless done;
+# $BASELINE, when set, is checks.baseline's elements ('"B1","B2"').
 response() {
   local n="$1" pass="$2" failure="" status="${STATUS:-done}" questions="" IFS=,
   shift 2
   [ "$pass" = true ] || failure="${FAILURE:-suite red}"
   [ "$status" = 'done' ] || questions='"which way?"'
-  printf '{"checks":{"commands":["bats tests/"],"pass":%s,"failure":"%s"},"findings":[%s],"followups":[],"status":"%s","questions":[%s]%s}\n' \
-    "$pass" "$failure" "$*" "$status" "$questions" "${TREE:+,\"tree\":\"$TREE\"}" >"$D/responses/round-$n.json"
+  printf '{"checks":{"commands":["bats tests/"],"pass":%s,"failure":"%s"%s},"findings":[%s],"followups":[],"status":"%s","questions":[%s]%s}\n' \
+    "$pass" "$failure" "${BASELINE:+,\"baseline\":[$BASELINE]}" "$*" "$status" "$questions" "${TREE:+,\"tree\":\"$TREE\"}" >"$D/responses/round-$n.json"
 }
 
-# next_is <action> <round> <gating> <minor> <out_of_scope> — runs next,
-# asserts the whole frame, and that <dir>/action holds exactly it.
+# next_is <action> <round> <gating> <minor> <out_of_scope> [<why>] — runs
+# next, asserts the whole frame (a stall's why included), and that
+# <dir>/action holds exactly it.
 next_is() {
   run orca rounds next "$D"
   local want
-  want="$(printf '@@ORCA@@\nrc=0\naction=%s\nround=%s\ngating=%s\nminor=%s\nout_of_scope=%s\n@@ORCA_END@@' "$@")"
+  want="$(printf '@@ORCA@@\nrc=0\naction=%s\nround=%s\ngating=%s\nminor=%s\nout_of_scope=%s\n%s@@ORCA_END@@' \
+    "$1" "$2" "$3" "$4" "$5" "${6:+why=$6$'\n'}")"
   if [ "$status" -ne 0 ] || [ "$output" != "$want" ]; then
     printf 'expected:\n%s\nactual (status %s):\n%s\n' "$want" "$status" "$output" >&2
     return 1
@@ -202,7 +205,7 @@ next_fails() {
   STATUS=needs_input response 2 true "$(d a fixed)"
   next_is ask-questions 2 1 0 0
   response 2 true "$(d a fixed)"
-  next_is stalled 2 1 0 0
+  next_is stalled 2 1 0 0 reappeared
 }
 
 @test "infeasible N: the latest response gave up, whatever else is on disk" {
@@ -271,10 +274,10 @@ next_fails() {
   response 0 true
   review 1 "$(f High a)"
   response 1 true "$(d a fixed)"
-  review 2 "$(f High b)"
-  response 2 true "$(d b fixed)"
+  review 2 "$(f High b)" "$(f High c)"
+  response 2 true "$(d b fixed)" "$(d c fixed)"
   review 3
-  next_is stalled 2 1 0 0
+  next_is stalled 2 2 0 0 grew
   orca rounds record "$D" continue 2 "go on" >/dev/null
   next_is commit 3 0 0 0
 }
@@ -287,7 +290,8 @@ next_fails() {
   orca rounds record "$D" decline a a.sh "agreed" >/dev/null
   next_is fix 2 1 1 0
   response 2 true "$(d b fixed)" "$(d nit fixed)"
-  next_is stalled 2 1 1 0
+  # the settled decline leaves round 1 with no gating finding: one is growth
+  next_is stalled 2 1 1 0 grew
 }
 
 @test "a fixed gating round moves on to the later review's own gates" {
@@ -302,16 +306,52 @@ next_fails() {
 
 # ---- stall rules ------------------------------------------------------
 
-@test "stalled N by count: round 2's gating count is not lower than round 1's" {
+@test "an equal count of new gating titles below the cap is no stall: the next review follows" {
   response 0 true
   review 1 "$(f High a)" "$(f High b)"
   response 1 true "$(d a fixed)" "$(d b fixed)"
   review 2 "$(f High c)" "$(f High d)"
   response 2 true "$(d c fixed)" "$(d d fixed)"
-  next_is stalled 2 2 0 0
+  next_is review 3 2 0 0
+}
+
+@test "stalled N, why=grew: round N's gating count is above round N-1's" {
+  response 0 true
+  review 1 "$(f High a)" "$(f High b)"
+  response 1 true "$(d a fixed)" "$(d b fixed)"
   review 2 "$(f High c)" "$(f High d)" "$(f High e)"
   response 2 true "$(d c fixed)" "$(d d fixed)" "$(d e fixed)"
-  next_is stalled 2 3 0 0
+  next_is stalled 2 3 0 0 grew
+}
+
+@test "stalled N, why=cap: every gating round from 5 asks unless continued" {
+  local r
+  response 0 true
+  for r in 1 2 3 4; do
+    review "$r" "$(f High "t$r")"
+    response "$r" true "$(d "t$r" fixed)"
+  done
+  next_is review 5 1 0 0
+  review 5 "$(f High t5)"
+  response 5 true "$(d t5 fixed)"
+  next_is stalled 5 1 0 0 cap
+  run orca rounds record "$D" continue 5 "keep going"
+  [ "$status" -eq 0 ]
+  next_is review 6 1 0 0
+  review 6 "$(f High t6)"
+  response 6 true "$(d t6 fixed)"
+  next_is stalled 6 1 0 0 cap
+  # a clean round past the cap still commits
+  review 6
+  response 6 true
+  next_is commit 6 0 0 0
+  # reappearance and growth name themselves first, cap or not
+  review 6 "$(f High t1)"
+  response 6 true "$(d t1 fixed)"
+  next_is stalled 6 1 0 0 reappeared
+  review 6 "$(f High x)" "$(f High y)"
+  response 6 true "$(d x fixed)" "$(d y fixed)"
+  next_is stalled 6 2 0 0 grew
 }
 
 @test "a shrinking gating count does not stall" {
@@ -331,7 +371,7 @@ next_fails() {
   response 2 true "$(d d fixed)" "$(d e fixed)"
   review 3 "$(f High a)"
   response 3 true "$(d a fixed)"
-  next_is stalled 3 1 0 0
+  next_is stalled 3 1 0 0 reappeared
 }
 
 @test "reappearance needs the same title and the same file" {
@@ -358,13 +398,13 @@ next_fails() {
   response 2 true "$(d a fixed)"
   run orca rounds record "$D" continue 5 "a later round"
   [ "$status" -eq 0 ]
-  next_is stalled 2 1 0 0
+  next_is stalled 2 1 0 0 reappeared
   run orca rounds record "$D" continue 2 "keep going"
   [ "$status" -eq 0 ]
   next_is review 3 1 0 0
   review 3 "$(f High a)"
   response 3 true "$(d a fixed)"
-  next_is stalled 3 1 0 0
+  next_is stalled 3 1 0 0 reappeared
 }
 
 # ---- out of scope and severity ----------------------------------------
@@ -729,7 +769,7 @@ documented_response() {
   # smaller review 2, it is a stall by reappearance, not by count.
   review 2 "$(f high 'Empty input crashes the parser' src/parse.c)"
   response 2 true "$(d 'Empty input crashes the parser' fixed src/parse.c)"
-  next_is stalled 2 1 0 0
+  next_is stalled 2 1 0 0 reappeared
 }
 
 # ---- the commit turn's round ------------------------------------------
@@ -914,7 +954,7 @@ checked() {
 @test "a done response must answer every finding of its review, by title and file; an unfinished one need not" {
   response 0 true
   review 1 "$(f high 'Bug' a.sh)" "$(f low 'Nit' b.sh)" "$(f low 'Far' c.sh 'another work item')"
-  # minor and out-of-scope findings need a disposition too
+  # a minor finding needs a disposition too
   response 1 true "$(d 'Bug' fixed a.sh)"
   next_fails BAD_JSON
   [[ "$output" == *"responses/round-1.json is done but has no disposition for 'Nit' (b.sh)"* ]] || return 1
@@ -926,6 +966,23 @@ checked() {
   next_is ask-questions 1 1 1 1
   response 1 true "$(d 'Bug' fixed a.sh)" "$(d 'Nit' declined b.sh)" "$(d 'Far' out_of_scope c.sh)"
   next_is review 2 1 1 1
+  # a gating finding left out is still BAD_JSON
+  response 1 true "$(d 'Nit' declined b.sh)" "$(d 'Far' out_of_scope c.sh)"
+  next_fails BAD_JSON
+}
+
+@test "an out-of-scope finding a done response leaves out counts as answered out_of_scope" {
+  response 0 true
+  review 1 "$(f high 'Bug' a.sh)" "$(f low 'Nit' b.sh)" "$(f critical 'Far' c.sh 'another work item')"
+  response 1 true "$(d 'Bug' fixed a.sh)" "$(d 'Nit' declined b.sh)"
+  next_is review 2 1 1 1
+  review 2 "$(f critical 'Far' c.sh 'another work item')"
+  response 2 true
+  next_is commit 2 0 0 1
+  # the follow-up is taken once, from the last review
+  run orca rounds facts "$D"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$output" | grep -c '^cand	out of scope	Far	c.sh')" = 1 ]
 }
 
 @test "the implementer records each response's checked tree through rounds tree, and the loop hands it the plugin root" {
@@ -934,4 +991,120 @@ checked() {
   grep -qx 'Plugin root: ${CLAUDE_PLUGIN_ROOT}' "$ORCA_ROOT/skills/new/loop.md"
   # the documented example carries one
   documented_response | grep -q '"tree": "[0-9a-f]\{40\}"'
+}
+
+# ---- the objective's baseline -----------------------------------------
+
+# objective_baseline [line...] — the phase dir's objective (its
+# grandparent) gets an objective.md and a baseline file with these lines.
+objective_baseline() {
+  local o
+  o="$(dirname "$(dirname "$D")")"
+  printf '# x\n' >"$o/objective.md"
+  : >"$o/baseline"
+  local line
+  for line in "$@"; do printf '%s\n' "$line" >>"$o/baseline"; done
+}
+
+@test "checks.baseline: pass true naming known-red entries advances like green checks" {
+  objective_baseline $'B1\tmake lint: gocognit on main.go\tred at base' $'B2\tmake test: flaky clock\tred at base'
+  BASELINE='"B1","B2"' response 0 true
+  next_is review 1 0 0 0
+  review 1 "$(f High bug)"
+  BASELINE='"B2"' response 1 true "$(d bug fixed)"
+  next_is review 2 1 0 0
+  review 2
+  next_is commit 2 0 0 0
+}
+
+@test "checks.baseline: an id the objective's baseline lacks, or any id with no objective, is BAD_JSON" {
+  objective_baseline $'B1\tmake lint: gocognit on main.go\tred at base'
+  BASELINE='"B2"' response 0 true
+  next_fails BAD_JSON
+  [[ "$output" == *"checks.baseline B2, which is not in the objective's baseline file"* ]] || return 1
+  BASELINE='"B1","b1"' response 0 true
+  next_fails BAD_JSON
+  BASELINE='"B1,B2"' response 0 true
+  next_fails BAD_JSON
+  BASELINE='""' response 0 true
+  next_fails BAD_JSON
+  # an earlier round's invented id fails the call too
+  BASELINE='"B1"' response 0 true
+  review 1 "$(f High bug)"
+  BASELINE='"B7"' response 1 true "$(d bug fixed)"
+  next_fails BAD_JSON
+  # no baseline file: every id is invented
+  rm "$(dirname "$(dirname "$D")")/baseline"
+  BASELINE='"B1"' response 1 true "$(d bug fixed)"
+  next_fails BAD_JSON
+  # no objective at all beside the phases directory
+  rm "$(dirname "$(dirname "$D")")/objective.md"
+  objective_baseline $'B1\tx\ty'
+  rm "$(dirname "$(dirname "$D")")/objective.md"
+  next_fails BAD_JSON
+  # without the key, nothing changes
+  response 0 true
+  response 1 true "$(d bug fixed)"
+  next_is review 2 1 0 0
+}
+
+@test "facts: baseline is the latest response's ids; an invented one fails typed" {
+  objective_baseline $'B1\ta\tr' $'B2\tb\tr'
+  BASELINE='"B1"' response 0 true
+  review 1
+  BASELINE='"B1","B2"' response 1 true
+  run orca rounds facts "$D"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx $'baseline\tB1, B2'
+  printf '%s\n' "$output" | grep -qx $'pass\ttrue'
+  printf '%s\n' "$output" | grep -qx $'verdict\tok'
+  response 1 true
+  run orca rounds facts "$D"
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$output" | grep -qx $'baseline\t'
+  BASELINE='"B3"' response 1 true
+  run orca rounds facts "$D"
+  assert_fail_reason BAD_JSON
+}
+
+# ---- the reviewer each round ran --------------------------------------
+
+@test "record reviewer: one line per review; facts names who wrote the reviews" {
+  response 0 true
+  review 1 "$(f High a)"
+  response 1 true "$(d a fixed)"
+  review 2
+  run orca rounds facts "$D"
+  printf '%s\n' "$output" | grep -qx $'reviewers\t'
+  run orca rounds record "$D" reviewer 1 codex
+  [ "$status" -eq 0 ]
+  has_line 'kind=reviewer'
+  has_line 'wrote=reviewers'
+  printf 'reviewer\t1\tcodex\n' | cmp - "$D/reviewers"
+  # only some rounds recorded: counted
+  run orca rounds facts "$D"
+  printf '%s\n' "$output" | grep -qx $'reviewers\tcodex ×1'
+  orca rounds record "$D" reviewer 2 codex >/dev/null
+  run orca rounds facts "$D"
+  printf '%s\n' "$output" | grep -qx $'reviewers\tcodex'
+  # a round re-run by the other reviewer: the latest line for it counts
+  orca rounds record "$D" reviewer 2 claude >/dev/null
+  run orca rounds facts "$D"
+  printf '%s\n' "$output" | grep -qx $'reviewers\tcodex ×1, claude ×1'
+  # a record past the last review is not counted
+  orca rounds record "$D" reviewer 3 claude >/dev/null
+  run orca rounds facts "$D"
+  printf '%s\n' "$output" | grep -qx $'reviewers\tcodex ×1, claude ×1'
+}
+
+@test "record reviewer refuses a bad round or reviewer name" {
+  run orca rounds record "$D" reviewer 0 codex
+  assert_fail_reason BAD_ARGS
+  run orca rounds record "$D" reviewer x codex
+  assert_fail_reason BAD_ARGS
+  run orca rounds record "$D" reviewer 1 gemini
+  assert_fail_reason BAD_ARGS
+  run orca rounds record "$D" reviewer 1
+  assert_fail_reason BAD_ARGS
+  [ ! -e "$D/reviewers" ]
 }

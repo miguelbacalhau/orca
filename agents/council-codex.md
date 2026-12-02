@@ -27,6 +27,7 @@ The verb runs Codex read-only in the repository root, enforces the claims schema
 - `status=ok` — the payload is on disk. Continue to step 3.
 - `status=exec_failed | no_output` — transient; re-run at most **once**.
 - `status=timeout | bad_payload` — never re-run: a second timeout costs another nine minutes the other seats are not waiting on, and a payload that is not a council answer will not become one by re-rolling.
+- `status=usage_limit` — never re-run: Codex's account hit its usage or rate limit until it resets. Your reason starts `usage_limit:` and says until when — `usage_limit: Codex is out until <time>`, the time decoded from the frame's `reset.b64`, or `until its limit resets` when that is empty.
 
 The frame's `tail.b64` (on failure) is the last 4 KB of Codex's output, base64; decode it only far enough to name the cause in your reason.
 

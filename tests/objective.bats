@@ -907,6 +907,7 @@ Phases: 1 of 3 done
   P3  pending  429 responses
 Action: P2 · review round 2 · gating 1, minor 0, out of scope 3
 Final verification: none
+Baseline: none
 Follow-ups: 1 open
 Last report entry: P1 — Token bucket — abcdef0"
   if [ "$output" != "$want" ]; then
@@ -1929,6 +1930,21 @@ git merge --no-ff feature/alpha"
   [ "$(list_line | cut -f8)" = followups:3 ]
 }
 
+@test "phase-done: the Review line names the reviewers recorded for the rounds, the config only when none is" {
+  active_objective
+  two_rounds P1
+  printf 'reviewer\t1\tcodex\nreviewer\t2\tcodex\n' >"$D/phases/P1/reviewers"
+  run orca objective phase-done "$D" P1 main
+  [ "$status" -eq 0 ]
+  grep -qx -- '- Review: codex, 2 rounds, Critical/High fixed 1' "$D/report.md"
+  phase P2 active 'Middleware'
+  two_rounds P2
+  printf 'reviewer\t1\tcodex\nreviewer\t2\tclaude\n' >"$D/phases/P2/reviewers"
+  run orca objective phase-done "$D" P2 main
+  [ "$status" -eq 0 ]
+  grep -qx -- '- Review: codex ×1, claude ×1, 2 rounds, Critical/High fixed 1' "$D/report.md"
+}
+
 @test "phase-done: a follow-up repeated by a later phase keeps its id; ids are never reused" {
   active_objective
   two_rounds P1
@@ -2017,6 +2033,27 @@ git merge --no-ff feature/alpha"
   [ ! -e "$D/followups" ]
 }
 
+@test "phase-done: a sha equal to the phase's base, or off its line, is BAD_COMMIT with nothing written" {
+  active_objective
+  clean_round P1
+  local base child other
+  base="$(git -C "$R" rev-parse main)"
+  printf '%s\n' "$base" >"$D/phases/P1/base"
+  cp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  run orca objective phase-done "$D" P1 "$base"
+  assert_fail_reason BAD_COMMIT
+  [[ "$output" == *"is P1's base"* ]] || return 1
+  child="$(git -C "$R" commit-tree "$base^{tree}" -p "$base" -m child)"
+  other="$(git -C "$R" commit-tree "$base^{tree}" -m unrelated)"
+  run orca objective phase-done "$D" P1 "$other"
+  assert_fail_reason BAD_COMMIT
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  [ ! -e "$D/report.md" ]
+  run orca objective phase-done "$D" P1 "$child"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value commit)" = "$child" ]
+}
+
 @test "phase-block: active to blocked on a decision, the report's Blocked section says so" {
   active_objective
   phase P2 pending 'Middleware'
@@ -2093,11 +2130,15 @@ git merge --no-ff feature/alpha"
   grep -qx "\*\*Deliverable state:\*\* unverified — final verification failed after P1 (${tip:0:7}): make test: 2 failing in bucket_test" "$D/report.md"
   grep -qx "\*\*Final verification:\*\* fail after P1 (${tip:0:7}) — make test: 2 failing in bucket_test" "$D/report.md"
   state_is idle
-  # a later pass never raises the state again
+  printf 'final\tverify-fail\t%s\n' "$tip" | cmp - "$D/taints"
+  # a later pass re-checks exactly what failed, so it restores the state
   run orca objective verify-done "$D" pass
   [ "$status" -eq 0 ]
-  [ "$(frame_value deliverable_state)" = unverified ]
-  grep -q '^\*\*Deliverable state:\*\* unverified — final verification failed' "$D/report.md"
+  [ "$(frame_value deliverable_state)" = verified ]
+  [ "$(frame_value restored)" = yes ]
+  [ "$(sed -n 4,6p "$D/report.md")" = "**Deliverable state:** verified
+(was unverified — final verification failed after P1 (${tip:0:7}): make test: 2 failing in bucket_test; restored by final verification after P1 (${tip:0:7}))
+**Final verification:** pass after P1 (${tip:0:7})" ]
 }
 
 @test "verify-done: refused before every phase is done, with no phase, and on an archived objective" {
@@ -2114,6 +2155,206 @@ git merge --no-ff feature/alpha"
   printf 'state=abandoned\n' >"$D/archived"
   run orca objective verify-done "$D" pass
   assert_fail_reason ARCHIVED
+}
+
+# ---- the baseline and the taints ledger -----------------------------------
+
+@test "baseline add: ids from B1, never reused, control bytes as spaces; the digest counts them" {
+  new_objective alpha
+  run orca objective digest "$D"
+  [[ "$output" == *$'\nBaseline: none\n'* ]] || return 1
+  run orca objective baseline "$D" add $'make lint: gocognit on registerRoutes\t(main.go)' $'red at\nbase'
+  [ "$status" -eq 0 ]
+  [ "$(frame_value id)" = B1 ]
+  [ "$(frame_value wrote)" = baseline ]
+  printf 'B1\tmake lint: gocognit on registerRoutes (main.go)\tred at base\n' | cmp - "$D/baseline"
+  # a hand-pruned entry's id is still past: the highest id counts
+  printf 'B3\tmake test: clock\tred at base\n' >"$D/baseline"
+  run orca objective baseline "$D" add 'make vet: shadow' 'predates the objective'
+  [ "$status" -eq 0 ]
+  [ "$(frame_value id)" = B4 ]
+  [ "$(cut -f1 "$D/baseline" | tr '\n' ' ')" = 'B3 B4 ' ]
+  run orca objective digest "$D"
+  [[ "$output" == *$'\nBaseline: 2 known red at base — B3, B4\n'* ]] || return 1
+}
+
+@test "baseline add: bad arguments, a bad dir, and an archived objective fail typed, nothing written" {
+  new_objective alpha
+  run orca objective baseline "$D" add '' 'reason'
+  assert_fail_reason BAD_ARGS
+  run orca objective baseline "$D" add 'desc' $'\t'
+  assert_fail_reason BAD_ARGS
+  run orca objective baseline "$D" remove 'desc' 'reason'
+  assert_fail_reason BAD_ARGS
+  run orca objective baseline "$D" add 'desc'
+  assert_fail_reason BAD_ARGS
+  run orca objective baseline "$BATS_TEST_TMPDIR" add 'desc' 'reason'
+  assert_fail_reason BAD_DIR
+  run orca objective baseline "$R/.orca/objectives/nope" add 'desc' 'reason'
+  assert_fail_reason BAD_DIR
+  printf 'state=abandoned\n' >"$D/archived"
+  run orca objective baseline "$D" add 'desc' 'reason'
+  assert_fail_reason ARCHIVED
+  [ ! -e "$D/baseline" ]
+}
+
+@test "phase-done: a red that is only a baseline entry's is a pass, named on the Checks line" {
+  active_objective
+  run orca objective baseline "$D" add 'make lint: gocognit on main.go' 'red at base'
+  [ "$status" -eq 0 ]
+  mkdir -p "$D/phases/P1/reviews" "$D/phases/P1/responses"
+  printf '{"status":"done","questions":[],"checks":{"commands":["make test","make lint"],"pass":true,"failure":"","baseline":["B1"]},"findings":[],"followups":[]}\n' \
+    >"$D/phases/P1/responses/round-0.json"
+  review P1 1 '[]'
+  run orca objective phase-done "$D" P1 main
+  [ "$status" -eq 0 ]
+  [ "$(frame_value deliverable_state)" = verified ]
+  grep -qx -- '- Checks: pass (known red at base: B1) — make test, make lint' "$D/report.md"
+  grep -qx '\*\*Deliverable state:\*\* verified' "$D/report.md"
+  [ ! -e "$D/taints" ]
+}
+
+@test "taints: phase-done, a failed verification, and archive's set-aside each append one line, whatever the state" {
+  active_objective
+  clean_round P1 false
+  run orca objective phase-done "$D" P1 main
+  [ "$status" -eq 0 ]
+  phase P2 active 'Middleware'
+  response P2 0 true '["make test"]' '[]' '[]'
+  review P2 1 "[$(finding Critical a.c 'Data loss')]"
+  run orca objective phase-done "$D" P2 main
+  [ "$status" -eq 0 ]
+  phase P3 active 'Docs'
+  response P3 0 true '[]' '[]' '[]'
+  run orca objective phase-done "$D" P3 main
+  [ "$status" -eq 0 ]
+  local tip
+  tip="$(git -C "$R" rev-parse feature/alpha)"
+  run orca objective verify-done "$D" fail 'make test red'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/taints")" = "P1	checks	$SHA
+P2	unfixed	$SHA
+P3	unreviewed	$SHA
+final	verify-fail	$tip" ]
+  # the state line still names the first downgrade only
+  grep -qxF "**Deliverable state:** unverified — P1 (${SHA:0:7}) committed with checks failing" "$D/report.md"
+}
+
+@test "taints: archive's set-aside outside any phase is recorded with the tip it salvaged onto" {
+  opened alpha
+  printf 'wip\n' >"$W/loose.txt"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  cut -f1-2 "$D/taints" | grep -qx $'archive\tarchive'
+  [ "$(wc -l <"$D/taints" | tr -d ' ')" = 1 ]
+}
+
+@test "decision-add: the next id, a blank line before, from a file or stdin" {
+  new_objective alpha
+  decision D1 decided 'Per key?'
+  decision D3 open 'Burst size?'
+  printf '## — Which store?\n**State:** decided\n**Source:** P1 round 2 (stall)\n**Options:** a · b\n**Decision:** a\n**Why:** simpler\n' >"$BATS_TEST_TMPDIR/entry.md"
+  run orca objective decision-add "$D" "$BATS_TEST_TMPDIR/entry.md"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value id)" = D4 ]
+  [ "$(frame_value wrote)" = decisions.md ]
+  [ "$(tail -n 7 "$D/decisions.md")" = "
+## D4 — Which store?
+**State:** decided
+**Source:** P1 round 2 (stall)
+**Options:** a · b
+**Decision:** a
+**Why:** simpler" ]
+  run bash -c 'printf "\n\n## — Later?\n**State:** open\n**Source:** discussion\n\n" | bash "$1/orca.sh" objective decision-add "$2" -' _ "$SCRIPTS" "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value id)" = D5 ]
+  [ "$(tail -n 4 "$D/decisions.md")" = "
+## D5 — Later?
+**State:** open
+**Source:** discussion" ]
+  run orca objective digest "$D"
+  [[ "$output" == *"D5  open  Later?"* ]] || return 1
+}
+
+@test "decision-add: an empty decisions file starts at D1" {
+  new_objective alpha
+  : >"$D/decisions.md"
+  run bash -c 'printf "## — First?\n**State:** deferred\n**Why:** later\n" | bash "$1/orca.sh" objective decision-add "$2" -' _ "$SCRIPTS" "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value id)" = D1 ]
+  [ "$(cat "$D/decisions.md")" = "## D1 — First?
+**State:** deferred
+**Why:** later" ]
+}
+
+@test "decision-add: a missing or bad state, an id given, two entries, or a missing file fail typed, nothing written" {
+  new_objective alpha
+  cp "$D/decisions.md" "$BATS_TEST_TMPDIR/before"
+  local entry
+  for entry in \
+    '## — Q?\n**Source:** discussion\n' \
+    '## — Q?\n**State:** maybe\n' \
+    '## D7 — Q?\n**State:** open\n' \
+    'Q?\n**State:** open\n' \
+    '## — Q?\n**State:** open\n## — R?\n**State:** open\n'; do
+    printf "$entry" >"$BATS_TEST_TMPDIR/entry.md"
+    run orca objective decision-add "$D" "$BATS_TEST_TMPDIR/entry.md"
+    assert_fail_reason BAD_ENTRY
+  done
+  run orca objective decision-add "$D" "$BATS_TEST_TMPDIR/nope.md"
+  assert_fail_reason NO_FILE
+  run orca objective decision-add "$D"
+  assert_fail_reason BAD_ARGS
+  cmp "$D/decisions.md" "$BATS_TEST_TMPDIR/before"
+}
+
+# restore_case <taint-kind...> — a done objective whose report is
+# unverified and whose taints ledger holds one line per kind given.
+restore_case() {
+  new_objective "r$RANDOM"
+  decision D1 decided 'Per key?'
+  phase P1 done 'Bucket'
+  printf '# Report: x\n\n**Deliverable:** `feature/x`\n**Deliverable state:** unverified — P1 (0123456) committed with checks failing\n\n## Phases\n\n## Blocked\n\nNone\n' >"$D/report.md"
+  local kind
+  for kind in "$@"; do printf 'P1\t%s\t0123456\n' "$kind" >>"$D/taints"; done
+}
+
+@test "verify-done pass: restores after checks and verify-fail taints, never after unfixed, unreviewed, archive, or for a legacy objective" {
+  restore_case checks verify-fail checks
+  run orca objective verify-done "$D" pass
+  [ "$status" -eq 0 ]
+  [ "$(frame_value deliverable_state)" = verified ]
+  [ "$(frame_value restored)" = yes ]
+  grep -qx '\*\*Deliverable state:\*\* verified' "$D/report.md"
+  grep -q '^(was unverified — P1 (0123456) committed with checks failing; restored by final verification after P1 ([0-9a-f]\{7\}))$' "$D/report.md"
+  # a second pass keeps one history line
+  run orca objective verify-done "$D" pass
+  [ "$status" -eq 0 ]
+  [ "$(frame_value restored)" = no ]
+  [ "$(grep -c '^(was unverified' "$D/report.md")" = 1 ]
+  local kind
+  for kind in unfixed unreviewed archive legacy bogus; do
+    restore_case checks "$kind"
+    run orca objective verify-done "$D" pass
+    [ "$status" -eq 0 ]
+    [ "$(frame_value deliverable_state)" = unverified ] || { echo "restored after $kind" >&2; return 1; }
+    [ "$(frame_value restored)" = no ]
+    grep -q '^\*\*Deliverable state:\*\* unverified — P1' "$D/report.md"
+    ! grep -q '^(was unverified' "$D/report.md" || return 1
+  done
+  # an objective from before the ledger: unverified with no taints file
+  restore_case
+  run orca objective verify-done "$D" pass
+  [ "$status" -eq 0 ]
+  [ "$(frame_value deliverable_state)" = unverified ]
+  # ... whose first taint since is preceded by a permanent legacy line
+  restore_case
+  run orca objective verify-done "$D" fail 'still red'
+  [ "$status" -eq 0 ]
+  [ "$(cut -f2 "$D/taints" | tr '\n' ' ')" = 'legacy verify-fail ' ]
+  run orca objective verify-done "$D" pass
+  [ "$status" -eq 0 ]
+  [ "$(frame_value deliverable_state)" = unverified ]
 }
 
 @test "phase subcommands refuse an archived objective" {
@@ -2208,6 +2449,23 @@ commit_in() { # <worktree> <file> — one commit adding <file>
   [ "$(frame_value already)" = yes ]
   [ "$(frame_value state)" = archived ]
   grep -qx 'state=landed' "$D/archived"
+}
+
+@test "landed: a branch merged only into the trunk's remote-tracking upstream counts as landed" {
+  opened alpha
+  decision D1 decided 'Per key?'
+  phase P1 done 'Bucket'
+  printf '# Report: alpha\n\n**Deliverable state:** verified\n**Final verification:** pass after P1 (0123456)\n' >"$D/report.md"
+  commit_in "$W" feature.txt
+  state_is idle
+  git --git-dir="$R/.bare" remote add origin "$BATS_TEST_TMPDIR/nowhere.git"
+  git --git-dir="$R/.bare" config branch.main.remote origin
+  git --git-dir="$R/.bare" config branch.main.merge refs/heads/main
+  git --git-dir="$R/.bare" update-ref refs/remotes/origin/main feature/alpha
+  state_is landed
+  run orca objective archive "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value state)" = landed ]
 }
 
 @test "archive: an unlanded objective needs --abandon; abandoning salvages the dirty tree and the tip survives gc" {

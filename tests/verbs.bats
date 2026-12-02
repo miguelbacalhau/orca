@@ -876,3 +876,29 @@ conflict_layout() {
   run orca salvage "$BATS_TEST_TMPDIR/r/wt1" "$BATS_TEST_TMPDIR/r/int" 'W1 x'
   assert_fail_reason BAD_ARGS
 }
+
+# ---- help ----------------------------------------------------------------
+
+@test "help prints every verb's usage lines from its header, and lists the verbs" {
+  run orca help
+  [ "$status" -eq 0 ]
+  local f verb
+  for f in "$SCRIPTS"/verbs/*.sh; do
+    verb="$(basename "$f" .sh)"
+    printf '%s\n' "$output" | grep -q "^  orca.sh $verb\( \|$\)" || { echo "no usage line for $verb" >&2; return 1; }
+    printf '%s\n' "$output" | grep '^verbs: ' | grep -qw -- "$verb" || { echo "$verb not listed" >&2; return 1; }
+  done
+  has_line '  orca.sh objective decision-add <dir> <file|->'
+  has_line '  orca.sh rounds record <dir> reviewer <N> <codex|claude>'
+  # a continuation line rides with its command
+  has_line '      --branch <integration-branch> --title-b64 <b64> [--final]'
+  has_line '  orca.sh self-test'
+  # prose in a Usage block is not a usage line
+  if printf '%s\n' "$output" | grep -q 'EXPLORE:'; then return 1; fi
+}
+
+@test "an unknown verb's failure points at help" {
+  run orca no-such-verb
+  assert_fail_reason UNKNOWN_VERB
+  [[ "$output" == *'`orca.sh help`'* ]] || return 1
+}

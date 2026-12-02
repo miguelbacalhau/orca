@@ -19,6 +19,8 @@ teardown() {
 #   prose     — writes a refusal instead of JSON
 #   halfjson  — writes a JSON object with no findings key
 #   crash     — exits 3 with a message on stderr
+#   limited   — exits 1 with a usage-limit error naming its reset time
+#   throttled — exits 1 with a rate-limit error naming no reset time
 #   hang      — sleeps past any sane cap
 #   fixture   — copies PAYLOAD_FIXTURE verbatim
 #   claims    — writes a conforming council claims payload
@@ -59,6 +61,8 @@ case "$2" in
   prose)    printf 'I cannot review this.' >"\$out" ;;
   halfjson) printf '{"error":"no"}' >"\$out" ;;
   crash)    echo "codex: stream error" >&2; exit 3 ;;
+  limited)  echo "ERROR: You've hit your usage limit. Upgrade to Pro (https://example.test/pricing) or try again at 5:42 PM." >&2; exit 1 ;;
+  throttled) echo "stream error: exceeded retry limit, last status: 429 Too Many Requests" >&2; exit 1 ;;
   hang)     sleep 30 ;;
   fixture)  cp "\$PAYLOAD_FIXTURE" "\$out" ;;
   claims)   printf '{"summary":"s","claims":[{"claim":"c","evidence":["a.txt:1"],"confidence":"high"}],"open_questions":[]}' >"\$out" ;;
@@ -120,6 +124,22 @@ run_codex() {
   has_line 'rc=1'
   has_line 'status=bad_payload'
   [ ! -e "$OUT" ]
+}
+
+@test "a usage limit is usage_limit, not exec_failed, with the reset time when the output names one" {
+  run_codex limited
+  [ "$status" -eq 0 ]
+  has_line 'rc=1'
+  has_line 'status=usage_limit'
+  [ ! -e "$OUT" ]
+  [ "$(printf '%s\n' "$output" | sed -n 's/^reset\.b64=//p' | base64 --decode)" = '5:42 PM' ]
+  run_codex throttled
+  has_line 'status=usage_limit'
+  has_line 'reset.b64='
+  # a plain failure carries no reset key
+  run_codex crash
+  has_line 'status=exec_failed'
+  if printf '%s\n' "$output" | grep -q '^reset\.b64='; then return 1; fi
 }
 
 @test "a nonzero codex is exec_failed and carries its output in the tail" {

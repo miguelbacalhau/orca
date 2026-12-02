@@ -19,6 +19,8 @@
 #   orca.sh objective phase-done <dir> <P> <sha>
 #   orca.sh objective phase-block <dir> <P> <D>
 #   orca.sh objective verify-done <dir> pass|fail [<why>]
+#   orca.sh objective baseline <dir> add <description> <reason>
+#   orca.sh objective decision-add <dir> <file|->
 #   orca.sh objective archive <dir> [--abandon] [--note <text>]
 #   orca.sh objective unarchive <dir>
 #
@@ -49,6 +51,16 @@
 #   followups      the follow-up ledger behind report.md's ids, one line
 #                  per id ever given: F<n><TAB>P<n><TAB><kind><TAB>
 #                  <title><TAB><file><TAB><detail>
+#   baseline       failures known red at the objective's base, one line
+#                  per entry: B<n><TAB><description><TAB><reason> —
+#                  written by `baseline add` only; a phase response's
+#                  checks.baseline names them (rounds.sh)
+#   taints         the ledger of what turned the deliverable state
+#                  unverified, one line per event:
+#                  <P<n>|final|archive><TAB><kind><TAB><sha>, kind
+#                  checks | unfixed | unreviewed | verify-fail | archive
+#                  (legacy: a first line `-<TAB>legacy<TAB>-` when the
+#                  report was unverified before the ledger existed)
 #   plan/proposed.md   a planner proposal not yet accepted
 #   plan/notes/P<n>.md  the planner's exploration notes for a phase:
 #                  `# Exploration: P<n> — <title>` first, the phase's
@@ -172,7 +184,8 @@
 #     ready       a phase is pending
 #     landed      every phase done, and the branch has moved past the
 #                 base commit and is merged into the trunk (the branch
-#                 the repository's HEAD names)
+#                 the repository's HEAD names) or the trunk's upstream
+#                 remote-tracking ref
 #     verify      every phase done, and no final verification on record
 #                 covers the last one (verify-done)
 #     idle        every phase done and verified
@@ -185,7 +198,8 @@
 #   the active phase always, every other phase not done next, then the
 #   latest done ones, at most 13 in file order, the rest counted by
 #   state), the active phase's last action, the final verification on
-#   record (or none), open follow-ups by count, and the last report
+#   record (or none), the baseline (`none`, or `<n> known red at base —
+#   B1, B2`), open follow-ups by count, and the last report
 #   entry's heading. Titles are
 #   truncated to 60 bytes; nothing is quoted from a body.
 #
@@ -282,27 +296,33 @@
 #
 # phase-done — active -> done with `**Commit:** <sha>` (any name of a
 #   commit, recorded in full; else BAD_REF; not active is PHASE_STATE).
+#   With a recorded phases/P<n>/base, a sha equal to it or not
+#   descending from it is BAD_COMMIT: the phase's own commit is past
+#   its base.
 #   Reads the phase's facts from `rounds facts` — the round engine's own
 #   classification — before writing anything: no responses/round-0.json
 #   is BAD_ROUNDS, a malformed file BAD_JSON, a gap BAD_ROUNDS.
 #   Then report.md (created when absent) gets, by replacing or adding:
 #     ### P<n> — <title> — <sha, 7>
 #     - Decisions: D1, D3 | none
-#     - Review: <reviewer>, <N> rounds, Critical/High fixed <n>
+#     - Review: <reviewer(s)>, <N> rounds, Critical/High fixed <n>
 #     - Fixed after the last review: <titles>        (omitted when none)
 #     - Declined: <title — reason; ...>              (omitted when none)
 #     - Follow-ups: F4, F5                           (omitted when none)
-#     - Checks: pass | fail[ — <commands>]
+#     - Checks: pass[ (known red at base: B1, B2)] | fail[ — <commands>]
 #   under `## Phases`; `## Blocked` rewritten from phases.md (`None`, or
 #   `P<n> — waiting on D<n>: <question>` per blocked phase); the
 #   phase's follow-ups under `## Follow-ups`; `## Landing` when absent.
-#   The reviewer is the pinned `reviewer=` in .orca/config, else
-#   preflight's detection (codex at the minimum version, else claude);
+#   The reviewer is who `rounds record reviewer` says wrote the reviews
+#   (`codex`, or `codex ×2, claude ×1` when it varied); with nothing
+#   recorded, the pinned `reviewer=` in .orca/config, else preflight's
+#   detection (codex at the minimum version, else claude);
 #   N is the reviews' count; Critical/High fixed counts a response's
 #   `fixed` on a gating finding of the review it answers; fixed after
 #   the last review are the `fixed` titles of a response answering the
 #   last review; Declined lists declines.md's settled rulings; Checks
-#   are the latest response's.
+#   are the latest response's, with the baseline ids it names (a red
+#   that is only a baseline entry's is a pass).
 #   Follow-ups, in this order: the last review's `another work item`
 #   findings (`out of scope · <title> — <file>`), Medium/Low findings
 #   the implementer's latest word on is `declined` and no ruling settled
@@ -312,11 +332,12 @@
 #   followups ledger: one already given to the same title and file is
 #   reused (not added twice), a new one is the highest id in the
 #   ledger or report.md + 1, so an id is never given twice.
-#   `**Deliverable state:**` only ever goes down: a phase committed
+#   `**Deliverable state:**` goes down here, never up: a phase committed
 #   with red checks in its latest response, with gating findings left
 #   in its last review, or with no review at all turns `verified` into
-#   `unverified — P<n> (<sha, 7>) committed <why>`; an `unverified`
-#   line is never touched. Frame: rc, phase, commit, headline.b64 (the
+#   `unverified — P<n> (<sha, 7>) committed <why>` (an `unverified`
+#   line is kept), and appends `P<n><TAB>checks|unfixed|unreviewed<TAB>
+#   <sha>` to taints whatever the state was. Frame: rc, phase, commit, headline.b64 (the
 #   entry's heading text), followups_added (new ids), deliverable_state
 #   (verified | unverified), report.
 #
@@ -331,11 +352,37 @@
 #   NO_PHASE): report.md's `**Final verification:**` line set to
 #   `pass after <P> (<sha, 7>)` or `fail after <P> (<sha, 7>) — <why>`,
 #   <P> the last phase, <sha> the branch tip (GIT_ERROR when it cannot
-#   be read). A fail needs <why> (BAD_ARGS) and turns a `verified`
+#   be read). A fail needs <why> (BAD_ARGS), appends
+#   `final<TAB>verify-fail<TAB><tip>` to taints, and turns a `verified`
 #   deliverable state into `unverified — final verification failed after
-#   <P> (<sha, 7>): <why>`. The line ends the derived `verify` state
+#   <P> (<sha, 7>): <why>`. A pass restores an `unverified` state to
+#   `verified` when taints exists and every line's kind is checks or
+#   verify-fail — red checks a phase committed over and a failed
+#   verification are what a passing one re-checks — and keeps one
+#   history line under it: `(was <the unverified value>; restored by
+#   final verification after <P> (<sha, 7>))`. Any other kind (unfixed,
+#   unreviewed, archive, legacy) is permanent, and no taints file means
+#   no restore. The line ends the derived `verify` state
 #   until a phase is added after <P>. Frame: rc, result, phase, tip,
-#   deliverable_state, report.
+#   deliverable_state, restored (yes | no), report.
+#
+# baseline add — appends `B<n><TAB><description><TAB><reason>` to
+#   <dir>/baseline, <n> one past the highest id there (from B1; ids are
+#   never reused), control bytes in both arguments as spaces. An empty
+#   description or reason is BAD_ARGS; refused on an archived objective
+#   (ARCHIVED). Frame: rc, id, wrote (baseline).
+#
+# decision-add — appends one decisions.md entry under the next id: the
+#   input (<file>, or `-` for stdin; a missing file is NO_FILE) is one
+#   entry whose first non-blank line is `## — <question>`, with no id;
+#   the verb makes it `## D<n> — <question>`, <n> one past the highest
+#   `## D<n>` in decisions.md (D1 in an empty or absent one), and appends
+#   it after one blank line. Refused (BAD_ENTRY, nothing written) when
+#   the first line is not that heading, another `## ` heading follows,
+#   or the entry's first `**State:**` line is missing or not open,
+#   decided, or deferred; on an archived objective, ARCHIVED. Settling or
+#   editing an existing entry stays an in-place edit. Frame: rc, id,
+#   wrote (decisions.md).
 #
 # ---- archive subcommands --------------------------------------------------
 #
@@ -354,7 +401,8 @@
 #   review would cover the work), report.md's `**Deliverable state:**`
 #   goes down to `unverified — uncommitted work set aside by archive
 #   outside any phase, never checked or reviewed` (report.md created when
-#   absent; an unverified line is kept); the
+#   absent; an unverified line is kept) and taints gains
+#   `archive<TAB>archive<TAB><tip|->`; the
 #   worktree's uncommitted work becomes one `wip: <slug> — set aside,
 #   partial work` commit on the branch, the branch tip is kept at
 #   refs/orca/archive/<slug> (a hidden ref, so `git gc` keeps it), the
@@ -395,13 +443,13 @@
 #              PLAN_DROPS_WORK PLAN_BAD_ORDER RESTART_PENDING NOT_OWNER
 #              BAD_ROUNDS BAD_JSON
 #              NOT_LANDED WORKTREE_IN_USE WORKTREE_MISMATCH BRANCH_FOREIGN
-#              NO_ARCHIVE
+#              NO_ARCHIVE BAD_ENTRY BAD_COMMIT
 #              WRITE_ERROR GIT_ERROR, and worktree-item's own
 #
 # Sourced by orca.sh with the verb arguments in place; lib.sh is already
 # loaded.
 
-objective_usage="usage: orca.sh objective new <repo> <slug> <base-ref> [--idea <file>|-] | open <dir> | release <repo> [--session <id>] | current <repo> | idle <dir> | list <repo> [--all] | digest <dir> | plan-accept <dir> [--check] | phase-add <dir> <block-file> | phase-start <dir> <P> | phase-done <dir> <P> <sha> | phase-block <dir> <P> <D> | verify-done <dir> pass|fail [<why>] | archive <dir> [--abandon] [--note <text>] | unarchive <dir>"
+objective_usage="usage: orca.sh objective new <repo> <slug> <base-ref> [--idea <file>|-] | open <dir> | release <repo> [--session <id>] | current <repo> | idle <dir> | list <repo> [--all] | digest <dir> | plan-accept <dir> [--check] | phase-add <dir> <block-file> | phase-start <dir> <P> | phase-done <dir> <P> <sha> | phase-block <dir> <P> <D> | verify-done <dir> pass|fail [<why>] | baseline <dir> add <description> <reason> | decision-add <dir> <file|-> | archive <dir> [--abandon] [--note <text>] | unarchive <dir>"
 obj_tab='	'
 
 # ---- repository and directory resolution ----------------------------------
@@ -607,15 +655,19 @@ obj_archived_state() { # <dir> — archived | abandoned, from the archive marker
 }
 
 # obj_landed — the branch moved past its base commit and is merged into
-# the trunk.
+# the trunk, or into the trunk's upstream remote-tracking ref
+# (<trunk>@{upstream}, when it resolves): landed on the remote before the
+# local trunk is pulled.
 obj_landed() {
-  local trunk tip
+  local trunk tip up
   [ -n "$obj_branch" ] || return 1
   trunk="$(git --git-dir="$common_dir" symbolic-ref --short HEAD 2>/dev/null)" || return 1
   [ -n "$trunk" ] && [ "$trunk" != "$obj_branch" ] || return 1
   tip="$(git --git-dir="$common_dir" rev-parse -q --verify "refs/heads/$obj_branch^{commit}" 2>/dev/null)" || return 1
   [ "$tip" != "$obj_base_commit" ] || return 1
-  git --git-dir="$common_dir" merge-base --is-ancestor "$tip" "refs/heads/$trunk" 2>/dev/null
+  git --git-dir="$common_dir" merge-base --is-ancestor "$tip" "refs/heads/$trunk" 2>/dev/null && return 0
+  up="$(git --git-dir="$common_dir" rev-parse -q --verify "$trunk@{upstream}^{commit}" 2>/dev/null)" || return 1
+  git --git-dir="$common_dir" merge-base --is-ancestor "$tip" "$up" 2>/dev/null
 }
 
 obj_derive_state() { # <dir> — sets obj_state; the first rule that holds
@@ -1125,6 +1177,19 @@ obj_action_line() {
   fi
 }
 
+# obj_baseline_line — the digest's baseline: `none`, or the count of
+# failures known red at the base and their ids.
+obj_baseline_line() {
+  local ids
+  ids="$(LC_ALL=C awk -F'\t' '$1 ~ /^B[1-9][0-9]*$/ { printf "%s%s", (n++ ? ", " : ""), $1 } END { if (n) printf "\t%d", n }' \
+    "$obj_dir/baseline" 2>/dev/null)"
+  if [ -z "$ids" ]; then
+    printf 'none'
+  else
+    printf '%s known red at base — %s' "${ids##*"$obj_tab"}" "${ids%"$obj_tab"*}"
+  fi
+}
+
 obj_digest() { # <dir>
   local title outcome last
   obj_require_dir "$1"
@@ -1171,6 +1236,7 @@ obj_digest() { # <dir>
     }'
   [ -n "$obj_active_id" ] && obj_action_line "$obj_dir" "$obj_active_id"
   printf 'Final verification: %s\n' "$(obj_trunc "${obj_verification:-none}" 100)"
+  printf 'Baseline: %s\n' "$(obj_trunc "$(obj_baseline_line)" 100)"
   printf 'Follow-ups: %s open\n' "$obj_followups_open"
   printf 'Last report entry: %s\n' "$(obj_trunc "${last:-none}" 80)"
 }
@@ -1532,6 +1598,7 @@ BEGIN {
   id = ENVIRON["OBJ_ID"]
   state = ENVIRON["OBJ_STATE"]
   verify = ENVIRON["OBJ_VERIFY"]
+  history = ENVIRON["OBJ_HISTORY"]
 }
 /^## / {
   s++; head[s] = $0; cnt[s] = 0
@@ -1543,6 +1610,7 @@ BEGIN {
 END {
   if (state != "") preamble("**Deliverable state:**", state, "")
   if (verify != "") preamble("**Final verification:**", verify, "**Deliverable state:**")
+  if (history != "") preamble("(was unverified", history, "**Deliverable state:**")
   for (i = 1; i <= pn; i++) emit(pre[i])
   for (k = 1; k <= s; k++) {
     if (at[name[k]] != k) { raw(k); continue }
@@ -1575,8 +1643,8 @@ EOF
 }
 
 # obj_write_report <entry-id> <entry> <blocked> <follow-up lines> <state-line>
-# [<verification-line>] — report.md through obj_report_awk, created from
-# its header when absent.
+# [<verification-line>] [<history-line>] — report.md through obj_report_awk,
+# created from its header when absent.
 obj_write_report() {
   local report="$obj_dir/report.md" title source content
   if [ -f "$report" ]; then
@@ -1588,9 +1656,42 @@ obj_write_report() {
       "${title:-$(obj_slug_of "$obj_dir")}" "$obj_branch")"
   fi
   content="$(printf '%s\n' "$source" | OBJ_ID="$1" OBJ_ENTRY="$2" OBJ_BLOCKED="$3" OBJ_FOLLOWUPS="$4" \
-    OBJ_STATE="$5" OBJ_VERIFY="${6:-}" OBJ_LANDING="git merge --no-ff $obj_branch" LC_ALL=C awk "$obj_report_awk")" \
+    OBJ_STATE="$5" OBJ_VERIFY="${6:-}" OBJ_HISTORY="${7:-}" OBJ_LANDING="git merge --no-ff $obj_branch" LC_ALL=C awk "$obj_report_awk")" \
     || fail WRITE_ERROR "could not render $report"
   printf '%s\n' "$content" | obj_write "$report" || exit 1
+}
+
+# obj_plain <text> — control bytes as spaces, so a value stays one line
+# and one tab-separated field.
+obj_plain() {
+  printf '%s' "$1" | LC_ALL=C tr '\001-\037' ' '
+}
+
+# obj_taint <where> <kind> <sha> — one line appended to <dir>/taints, the
+# ledger of what turned the deliverable unverified (header). The ledger's
+# first line, when the report is unverified already — an objective from
+# before the ledger — is `-<TAB>legacy<TAB>-`, which nothing restores.
+obj_taint() {
+  local file="$obj_dir/taints" rows=""
+  if [ ! -e "$file" ]; then
+    case "$(obj_header "$obj_dir/report.md" "Deliverable state")" in
+      unverified*) rows="-${obj_tab}legacy$obj_tab-$obj_nl" ;;
+    esac
+  fi
+  rows="$rows$1$obj_tab$2$obj_tab$3"
+  printf '%s\n%s\n' "$(cat "$file" 2>/dev/null)" "$rows" | sed '/^$/d' | obj_write "$file" || exit 1
+}
+
+# obj_restorable — a passing final verification may restore the
+# deliverable state: <dir>/taints is a regular file with at least one
+# line, and every line's kind is checks or verify-fail.
+obj_restorable() {
+  [ -f "$obj_dir/taints" ] && [ ! -L "$obj_dir/taints" ] || return 1
+  LC_ALL=C awk -F'\t' '
+    /^$/ { next }
+    NF != 3 || ($2 != "checks" && $2 != "verify-fail") { bad = 1 }
+    { n++ }
+    END { exit (bad || !n) }' "$obj_dir/taints"
 }
 
 # obj_reviewer — the reviewer the session ran: the pinned `reviewer=` in
@@ -1752,7 +1853,7 @@ obj_join() { # <id...> — comma-separated, `-` when none
 # The round state of a phase's earlier attempt: everything the round
 # engine, the implementer, the brief, and the exploration notes left in
 # phases/P<n>/, but base.
-obj_round_state="reviews responses declines.md overrides action notes.md brief.md exploration.md snapshot trees"
+obj_round_state="reviews responses declines.md overrides action notes.md brief.md exploration.md snapshot trees reviewers"
 
 # obj_supersede_rounds <P> — a blocked phase replanned under its id starts
 # over: its earlier attempt's round state moves to the first free
@@ -1901,8 +2002,8 @@ obj_phase_start() { # <dir> <P>
 }
 
 obj_phase_done() { # <dir> <P> <sha>
-  local p="$2" sha short facts line key value decisions entry heading checks
-  local rounds=0 chfixed=0 fixed_after="" declined="" pass="" commands="" verdict="" cands=""
+  local p="$2" sha short base facts line key value decisions entry heading checks
+  local rounds=0 chfixed=0 fixed_after="" declined="" pass="" baseline="" reviewers="" commands="" verdict="" cands=""
   local assigned ledger_rows="" report_lines="" ids="" added=0 current state_line="" why final=verified
   obj_require_dir "$1"
   obj_require_live
@@ -1912,6 +2013,15 @@ obj_phase_done() { # <dir> <P> <sha>
   sha="$(git --git-dir="$common_dir" rev-parse -q --verify "$3^{commit}" 2>/dev/null)" \
     || fail BAD_REF "'$3' does not name a commit in this repository"
   short="${sha:0:7}"
+  # The phase's commit is past its recorded base: never the base itself
+  # (a check of the wrong commit), never off its line.
+  base="$(head -1 "$obj_dir/phases/$p/base" 2>/dev/null)"
+  if [ -n "$base" ]; then
+    [ "$sha" != "$base" ] \
+      || fail BAD_COMMIT "$short is $p's base — the phase's own commit is past it; nothing written"
+    git --git-dir="$common_dir" merge-base --is-ancestor "$base" "$sha" 2>/dev/null \
+      || fail BAD_COMMIT "$short does not descend from $p's base ${base:0:7} — not this phase's commit; nothing written"
+  fi
 
   # The round engine judges the phase's findings — one classification for
   # its gates and this report.
@@ -1926,6 +2036,8 @@ obj_phase_done() { # <dir> <P> <sha>
       fixed_after) fixed_after="$value" ;;
       declined) declined="$value" ;;
       pass) pass="$value" ;;
+      baseline) baseline="$value" ;;
+      reviewers) reviewers="$value" ;;
       commands) commands="$value" ;;
       verdict) verdict="$value" ;;
       cand) cands="$cands$line$obj_nl" ;;
@@ -1950,31 +2062,32 @@ EOF
 
   decisions="$(obj_phase_field "$p" 4)"
   if [ "$decisions" = - ] || [ -z "$decisions" ]; then decisions=none; else decisions="$(commas "$decisions")"; fi
-  if [ "$pass" = false ]; then checks=fail; else checks=pass; fi
+  if [ "$pass" = false ]; then checks=fail; else checks="pass${baseline:+ (known red at base: $baseline)}"; fi
   heading="$p — $obj_phase_title — $short"
   entry="### $heading$obj_nl- Decisions: $decisions"
-  entry="$entry$obj_nl- Review: $(obj_reviewer), $rounds round$([ "$rounds" = 1 ] || printf s), Critical/High fixed $chfixed"
+  entry="$entry$obj_nl- Review: ${reviewers:-$(obj_reviewer)}, $rounds round$([ "$rounds" = 1 ] || printf s), Critical/High fixed $chfixed"
   [ -z "$fixed_after" ] || entry="$entry$obj_nl- Fixed after the last review: $fixed_after"
   [ -z "$declined" ] || entry="$entry$obj_nl- Declined: $declined"
   [ -z "$ids" ] || entry="$entry$obj_nl- Follow-ups: $ids"
   entry="$entry$obj_nl- Checks: $checks${commands:+ — $commands}"
 
+  case "$verdict" in
+    checks) why="with checks failing" ;;
+    unfixed) why="with Critical/High findings unresolved" ;;
+    unreviewed) why="unreviewed" ;;
+    *) why="" ;;
+  esac
   current="$(obj_header "$obj_dir/report.md" "Deliverable state")"
   case "$current" in
     unverified*) final=unverified ;;
     *)
-      case "$verdict" in
-        checks) why="with checks failing" ;;
-        unfixed) why="with Critical/High findings unresolved" ;;
-        unreviewed) why="unreviewed" ;;
-        *) why="" ;;
-      esac
       if [ -n "$why" ]; then
         state_line="**Deliverable state:** unverified — $p ($short) committed $why"
         final=unverified
       fi ;;
   esac
 
+  [ -z "$why" ] || obj_taint "$p" "$verdict" "$sha"
   if [ -n "$ledger_rows" ]; then
     printf '%s\n%s' "$(cat "$obj_dir/followups" 2>/dev/null)" "$ledger_rows" \
       | sed '/^$/d' | obj_write "$obj_dir/followups" || exit 1
@@ -2004,7 +2117,7 @@ obj_phase_block() { # <dir> <P> <D>
 }
 
 obj_verify_done() { # <dir> pass|fail [<why>]
-  local result="$2" why="${3:-}" tip short line current state_line="" final=verified
+  local result="$2" why="${3:-}" tip short line current state_line="" history="" final=verified restored=no
   case "$result" in
     pass) [ -z "$why" ] || fail BAD_ARGS "a pass takes no reason — $objective_usage" ;;
     fail) [ -n "$why" ] || fail BAD_ARGS "a fail names what failed — $objective_usage" ;;
@@ -2024,16 +2137,71 @@ obj_verify_done() { # <dir> pass|fail [<why>]
   line="**Final verification:** $result after $obj_last_id ($short)${why:+ — $why}"
   current="$(obj_header "$obj_dir/report.md" "Deliverable state")"
   case "$current" in
-    unverified*) final=unverified ;;
+    unverified*)
+      final=unverified
+      if [ "$result" = pass ] && obj_restorable; then
+        state_line="**Deliverable state:** verified"
+        history="(was $current; restored by final verification after $obj_last_id ($short))"
+        final=verified restored=yes
+      fi ;;
     *)
       if [ "$result" = fail ]; then
         state_line="**Deliverable state:** unverified — final verification failed after $obj_last_id ($short): $why"
         final=unverified
       fi ;;
   esac
-  obj_write_report "" "" "$(obj_blocked_body)" "" "$state_line" "$line"
+  [ "$result" = pass ] || obj_taint final verify-fail "$tip"
+  obj_write_report "" "" "$(obj_blocked_body)" "" "$state_line" "$line" "$history"
   emit_frame rc=0 "result=$result" "phase=$obj_last_id" "tip=$tip" \
-    "deliverable_state=$final" "report=$obj_dir/report.md"
+    "deliverable_state=$final" "restored=$restored" "report=$obj_dir/report.md"
+}
+
+obj_baseline() { # <dir> add <description> <reason>
+  local desc reason last
+  [ "$2" = add ] || fail BAD_ARGS "$objective_usage"
+  desc="$(obj_plain "$3")" reason="$(obj_plain "$4")"
+  [ -n "${desc// /}" ] && [ -n "${reason// /}" ] \
+    || fail BAD_ARGS "a baseline entry needs a description and a reason — $objective_usage"
+  obj_require_dir "$1"
+  obj_require_live
+  last="$(LC_ALL=C awk -F'\t' '$1 ~ /^B[1-9][0-9]*$/ && substr($1, 2) + 0 > max { max = substr($1, 2) + 0 } END { print max + 0 }' \
+    "$obj_dir/baseline" 2>/dev/null)" || last=0
+  printf '%s\n%s\n' "$(cat "$obj_dir/baseline" 2>/dev/null)" "B$((last + 1))$obj_tab$desc$obj_tab$reason" \
+    | sed '/^$/d' | obj_write "$obj_dir/baseline" || exit 1
+  emit_frame rc=0 "id=B$((last + 1))" wrote=baseline
+}
+
+obj_decision_add() { # <dir> <file|->
+  local file="$2" entry existing last state
+  obj_require_dir "$1"
+  obj_require_live
+  if [ "$file" = - ]; then
+    entry="$(cat)" || fail BAD_ARGS "could not read the entry from stdin"
+  else
+    [ -f "$file" ] || fail NO_FILE "$file is missing or not a regular file"
+    entry="$(cat "$file")" || fail NO_FILE "could not read $file"
+  fi
+  entry="$(printf '%s\n' "$entry" | LC_ALL=C awk 'NF { started = 1 } started { print }')"
+  [[ ${entry%%"$obj_nl"*} =~ ^##\ —\ [^[:space:]] ]] \
+    || fail BAD_ENTRY "the entry's first line must be \`## — <question>\` (no id): got '${entry%%"$obj_nl"*}'"
+  [ "$(printf '%s\n' "$entry" | grep -c '^## ')" = 1 ] \
+    || fail BAD_ENTRY "the input must hold exactly one entry — one \`## \` heading"
+  state="$(printf '%s\n' "$entry" | LC_ALL=C awk '/^\*\*State:\*\* / { v = substr($0, 12); sub(/^ +/, "", v); sub(/[ ,;].*$/, "", v); print v; exit }')"
+  case "$state" in
+    open | decided | deferred) ;;
+    '') fail BAD_ENTRY "the entry has no \`**State:**\` line" ;;
+    *) fail BAD_ENTRY "the entry's state is '$state', not open, decided, or deferred" ;;
+  esac
+  last="$(LC_ALL=C awk 'match($0, /^## D[1-9][0-9]* /) { n = substr($0, 5, RLENGTH - 5) + 0; if (n > max) max = n } END { print max + 0 }' \
+    "$obj_dir/decisions.md" 2>/dev/null)" || last=0
+  entry="## D$((last + 1)) ${entry#"## "}"
+  existing="$(cat "$obj_dir/decisions.md" 2>/dev/null)"
+  if [ -n "$existing" ]; then
+    printf '%s\n\n%s\n' "$existing" "$entry"
+  else
+    printf '%s\n' "$entry"
+  fi | obj_write "$obj_dir/decisions.md" || exit 1
+  emit_frame rc=0 "id=D$((last + 1))" wrote=decisions.md
 }
 
 # ---- archive and unarchive ------------------------------------------------
@@ -2120,6 +2288,7 @@ obj_unverify_salvage() {
   done <<EOF
 $obj_phases
 EOF
+  obj_taint archive archive "$(git --git-dir="$common_dir" rev-parse -q --verify "refs/heads/$obj_branch^{commit}" 2>/dev/null || printf -- -)"
   current="$(obj_header "$obj_dir/report.md" "Deliverable state" 2>/dev/null)"
   case "$current" in unverified*) return 0 ;; esac
   obj_write_report "" "" "$(obj_blocked_body)" "" \
@@ -2322,6 +2491,12 @@ case "$objective_cmd" in
   verify-done)
     [ $# -eq 2 ] || [ $# -eq 3 ] || fail BAD_ARGS "$objective_usage"
     obj_verify_done "$@" ;;
+  baseline)
+    [ $# -eq 4 ] || fail BAD_ARGS "$objective_usage"
+    obj_baseline "$@" ;;
+  decision-add)
+    [ $# -eq 2 ] || fail BAD_ARGS "$objective_usage"
+    obj_decision_add "$@" ;;
   archive)
     [ $# -ge 1 ] || fail BAD_ARGS "$objective_usage"
     obj_archive "$@" ;;

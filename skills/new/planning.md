@@ -25,7 +25,7 @@ Worktree: <worktree>
 Output path: <dir>/plan/proposed.md
 ```
 
-Beside the proposal it writes `<dir>/plan/notes/P<n>.md` — exploration notes for the phases' implementers, which `phase-start` hands on; you never read them. It returns `{written, phases, reason}`. Hold `reason` for the confirmation. `written: false` → relay the reason: one that names an open decision, or a decided direction the code cannot support, goes back to the discussion — the user settles it, and this file runs again. Any other cause: spawn it once more; a second failure goes to the user.
+Beside the proposal it writes `<dir>/plan/notes/P<n>.md` — exploration notes for the phases' implementers, which `phase-start` hands on; you never read them. Hold the agent id its spawn returns: Step 2's revise round continues this planner. It returns `{written, phases, reason}`. Hold `reason` for the confirmation. `written: false` → relay the reason: one that names an open decision, or a decided direction the code cannot support, goes back to the discussion — the user settles it, and this file runs again. Any other cause: spawn it once more; a second failure goes to the user.
 
 **The check.** Validate the proposal without installing it:
 
@@ -55,14 +55,16 @@ On success its frame lists the proposed phases: `phases`, and for each `i`, `pha
 
 `secrets` failing `OUTSIDE_ROOT` means orca never placed secrets in that checkout — carry on. Any other typed `FAIL:` from `secrets remove` stops the review before the reviewer spawns: tell the user, and stop.
 
-The reviewer returns `{written, total, criticalHigh, reason}`. `written: false`, or an impossible count (`criticalHigh` above `total`) → run the review once more, **all three steps again**: `secrets remove`, a fresh reviewer, `secrets place` — never a reviewer spawned while secrets are placed. A second failure **fails open**: the plan goes to the confirmation unreviewed, with both reasons as one status line — a dead reviewer never bricks planning, and the user's confirmation and every phase's own review rounds still stand.
+The reviewer returns `{written, total, criticalHigh, reason}`. `written: false`, or an impossible count (`criticalHigh` above `total`) → run the review once more, **all three steps again**: `secrets remove`, a fresh reviewer, `secrets place` — never a reviewer spawned while secrets are placed. A second failure **fails open**: the plan goes to the confirmation unreviewed, with both reasons as one status line — a dead reviewer never bricks planning, and the user's confirmation and every phase's own review rounds still stand. A `reason` starting `usage_limit:` is never run again: Codex is out until its limit resets, so the review fails open at once, and the confirmation says the reviewer is out until the time it names; the user may wait and ask for the review then, or pick another reviewer with `/orca:config`. Never switch reviewers on the user's behalf.
 
-**`criticalHigh > 0`** → exactly one revise round: spawn `orca:phases` with the held task message plus:
+**`criticalHigh > 0`** → exactly one revise round, **in the planner that wrote the proposal**: `SendMessage` to the agent id its spawn returned (a deferred tool: load it through ToolSearch when it appears only by name), carrying:
 
 ```text
 Revise round: an independent review of the proposal found <criticalHigh> Critical/High finding(s).
 Findings: <dir>/plan/review-<n>.json
 ```
+
+It still holds its exploration, so the revision costs a fraction of the first plan. Only when that planner is gone — this pass skipped the planner, the session resumed mid-planning, or the continuation fails — spawn a fresh `orca:phases` with the held task message plus those two lines. Either way, wait for its result.
 
 Then the check again, with Step 1's handling. There is no re-review — the revision is final, and the user confirms it next. A revise spawn that returns `written: false` leaves the earlier proposal and its findings standing: say so at the confirmation. Medium/Low findings never trigger a revise round.
 
@@ -79,7 +81,7 @@ Its frame: `total`, `shown`, `more`, and per finding `finding.<i>.severity` and 
 Show the user, in a few lines:
 
 - **The phases** from the held check frame, in order: id, title, acceptance-line count. Done phases, and blocked ones whose decision is still not decided, are not listed; the frame's `kept` counts them. A phase that was blocked on a decision since decided is listed with the rest, rewritten — the frame's `unblocked` counts those; name them as unblocked.
-- **The planner's `reason`** when it is not empty — pending work it dropped and why, a finding it rebutted, the next step it stopped at.
+- **The planner's `reason`** when it is not empty — pending work it dropped and why, a finding it rebutted, a gap it noticed outside the plan.
 - **The review:** the reviewer, `total` and `criticalHigh`, whether the revise round ran, and the summary's severities and titles (`more` counted) — or that it failed open, with the reason, or that the revision died and the findings stand.
 - The full proposal is at `<dir>/plan/proposed.md`. Read one phase entry from it only when the user asks about that phase (`sed` on its heading), never the whole file.
 

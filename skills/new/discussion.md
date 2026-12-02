@@ -28,14 +28,26 @@ Rewrite a section whenever the discussion changes it; the file is small.
 **Extends:** <what this adds beyond the idea, one line>
 ```
 
-- **Ids** continue the sequence — one past the highest `## D<n>` in the file — and are never reused or renumbered.
+- **Ids** continue the sequence — `objective decision-add` gives each new entry one past the highest `## D<n>` in the file — and are never reused or renumbered.
 - **State.** `open` — raised, not settled; planning cannot start while one remains. `decided` — settled; `**Decision:**` and `**Why:**` are filled. `deferred` — the user chose to leave it out of this pass: `**Why:**` says why, and the planner plans nothing that depends on it. A decision a blocked phase waits on is never deferred: while a phase is blocked no phase runs, so deferring it stops the objective. Settle it — dropping or undoing that phase's work is a decision too. `**Decision:**` is written only on a decided entry.
 - **Source** is `discussion` for anything raised here. A decision that takes up a follow-up from the report cites it instead — `**Source:** F4` — and that is what marks the follow-up taken; never edit the report's list.
 - **Options** are the real shapes the question had, on one line, separated by ` · `.
 - **Extends** goes only on a decided entry whose decision takes on work the idea does not ask for (Scope, below), naming that work. A decision that keeps the scope, narrows it, or splits work out gets no `**Extends:**` line.
 - **One line per key**, nothing else between them but the entry's own lines: the verbs read only headings and `**Key:**` lines, and only each key's first line.
 
-Write an entry the moment its question is raised (`open`) or settled (`decided`) — not in a batch after the round. Append new entries with a heredoc; to settle or change one, read only that entry (`sed -n '/^## D3 — /,/^## D/p'` on its heading — never the whole file, which grows with the objective) and edit it in place. A decided entry that a done phase realizes is history: a change of mind about it is a new entry whose `**Why:**` names the one it overturns.
+Write an entry the moment its question is raised (`open`) or settled (`decided`) — not in a batch after the round. Append a new entry with `objective decision-add`, one plain command with the entry on stdin in a quoted heredoc (or in a file you Write, named instead of `-`), its heading `## — <question>` with no id: the verb assigns the next `D<n>` and returns it as the frame's `id`. Never chain it with another command:
+
+```bash
+bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective decision-add <dir> - <<'EOF'
+## — <the question, one line>
+**State:** open
+**Source:** discussion
+**Options:** <A> · <B>
+**Why:** <the reason>
+EOF
+```
+
+To settle or change an entry, read only that entry (`sed -n '/^## D3 — /,/^## D/p'` on its heading — never the whole file, which grows with the objective) and edit it in place. A decided entry that a done phase realizes is history: a change of mind about it is a new entry whose `**Why:**` names the one it overturns.
 
 **What is a decision and what is not.** A question with options the user chose between — a direction, an overturned project decision, an unknown neither the idea nor the code settles — is a D-entry. The outcome, a non-goal, or a constraint the user simply states goes into `objective.md`. When in doubt, a choice between named alternatives is a decision; a fact about the goal is not.
 

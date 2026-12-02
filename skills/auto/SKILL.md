@@ -12,8 +12,8 @@ The user is stepping away and wants this session's objective to keep moving with
 ## Deciding instead of asking
 
 - **Pick what you would have recommended.** Every ask the loop names — the plan confirmation, the implementer's questions, a disputed finding, a stall, a red check that will not go green, a failed final verification — gets your own ruling. Lean narrow: the option that delivers the objective's idea with the least new work, never one that widens it.
-- **Record it as the Rulings say**, the `rounds record` and the decided `decisions.md` entry, with a `**Why:**` that says it was decided unattended and why. These are the list the user reads at the end.
-- **Never "decide later"** and never end a turn on a question. A stall you would continue, continue; a finding that keeps coming back with no progress, commit anyway (the report marks it unverified).
+- **Record it as the Rulings say**, the `rounds record` and the decided `decisions.md` entry (through `objective decision-add`), with a `**Why:**` that says it was decided unattended and why. These are the list the user reads at the end.
+- **Never "decide later"** and never end a turn on a question. A stall you would continue, continue — a `cap` or `grew` stall whose findings are new is progress; a finding that keeps coming back with no progress (`reappeared`, again and again), commit anyway (the report marks it unverified).
 - **Open decisions in the discussion**, if any remain, are settled the same way and the plan goes ahead. An answer that would grow the objective beyond its idea is not yours to give: leave it out of this pass (`deferred`) and list it.
 
 ## Deferring what cannot run
@@ -22,6 +22,7 @@ A check, test, or verification that cannot run right now — not one that runs a
 
 - Tell the implementer, in its requests, that verifications it cannot run are deferred: it records the exact steps to run them as follow-ups and carries on implementing.
 - A red check that is red only because it could not run → `rounds record <phase-dir> checks-override "deferred: <why it could not run>"`.
+- A red check that predates the objective — the implementer's notes say it is red at the base too — is a baseline entry, recorded unattended as the loop's fix-checks ask describes (`objective baseline <dir> add`, then the checks request to re-answer with `checks.baseline`), with its decided entry's `**Why:**` saying it was decided unattended.
 - A reviewer finding that is only "this was not verified" → settle the dispute as a decline with the same reason.
 - When the deferred check becomes runnable later in the pass, run it then.
 

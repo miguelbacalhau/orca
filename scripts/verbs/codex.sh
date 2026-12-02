@@ -55,7 +55,10 @@
 # merely went badly (a failed review is a retryable workflow outcome,
 # and the loops need the reason, not an exit status):
 #   rc        0 when the payload landed, 1 otherwise
-#   status    ok | timeout | exec_failed | no_output | bad_payload
+#   status    ok | timeout | usage_limit | exec_failed | no_output |
+#             bad_payload — usage_limit when a failed codex's output
+#             says the account hit its usage or rate limit (not
+#             transient: retrying before the reset fails the same way)
 #   out       the artifact path (echoed; on rc=1 nothing was written)
 #   archive   the round-archive path, or '-'
 #   bytes     size of the payload written; 0 on failure
@@ -63,6 +66,9 @@
 #   tail.b64  last 4 KB of the codex log — on rc=1 only. A workflow's
 #             log() is invisible mid-run (anthropics/claude-code#74419),
 #             so this is the only channel that reaches a human in time.
+#   reset.b64 usage_limit only: when the output names when the limit
+#             resets (`try again at 5:42 PM`, `resets in 2 hours`), that
+#             time as written, base64; empty when it names none.
 #
 # Typed failures are MISUSE only, by the same contract the other verbs
 # keep: BAD_ARGS, NO_CODEX, WRITE_ERROR.
@@ -188,16 +194,29 @@ wait "$codex_watcher" 2>/dev/null
 codex_seconds=$(( $(date +%s) - codex_start ))
 [ -e "$codex_flag" ] && codex_rc=124
 
-codex_give_up() { # <status> — frame the failure with the log tail, clean up, exit 0
+codex_give_up() { # <status> [<extra key=value>] — frame the failure with the log tail, clean up, exit 0
   emit_frame rc=1 "status=$1" "out=$codex_out" "archive=${codex_archive:--}" \
     bytes=0 "seconds=$codex_seconds" \
-    "tail.b64=$(tail -c 4096 "$codex_log" 2>/dev/null | b64_encode)"
+    "tail.b64=$(tail -c 4096 "$codex_log" 2>/dev/null | b64_encode)" ${2:+"$2"}
   rm -rf "$codex_scratch"
   exit 0
 }
 
+# A usage or rate limit is its own failure: the account is out until the
+# limit resets, so a retry now fails the same way. The reset time, when
+# the output names one, is passed on as written.
+codex_usage_limited() {
+  LC_ALL=C grep -qiE 'usage limit|rate limit|rate_limit|too many requests' "$codex_log" 2>/dev/null
+}
+codex_reset_time() { # one line, no newline: grep -o never spans one
+  printf '%s' "$(LC_ALL=C grep -oiE '(try again|resets?) (at|in) [^.]*' "$codex_log" 2>/dev/null | head -1 \
+    | LC_ALL=C tr -d '\r' | LC_ALL=C sed -E 's/^[A-Za-z ]* (at|in|AT|IN|At|In) //; s/ +$//')"
+}
+
 if [ "$codex_rc" -eq 124 ]; then
   codex_give_up timeout
+elif { [ "$codex_rc" -ne 0 ] || [ ! -s "$codex_payload" ]; } && codex_usage_limited; then
+  codex_give_up usage_limit "reset.b64=$(codex_reset_time | b64_encode)"
 elif [ "$codex_rc" -ne 0 ]; then
   codex_give_up exec_failed
 elif [ ! -s "$codex_payload" ]; then

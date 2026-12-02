@@ -2,7 +2,8 @@
 #
 # orca triage — the discovery spine of orca:run's Step 0, orca:status's dashboard, and the home of the per-run lease.
 # The read-only boundary runs PER SUBCOMMAND: `discover`, `status`,
-# `snapshot`, and `archive --scan` never write anything; `claim` and
+# `snapshot`, and `archive --scan` never write anything (`--fetch` aside,
+# which refreshes the trunk's one remote-tracking ref); `claim` and
 # `release` are the lease's writer pair — the ONLY writers of
 # <run-dir>/.lock anywhere in orca (both workflow scripts call them
 # through orca.sh) — and `archive`/`unarchive` are the archived marker's
@@ -13,7 +14,7 @@
 #   orca.sh triage discover [--reports]
 #   orca.sh triage status
 #   orca.sh triage snapshot [--reports] [--run <fragment>]
-#   orca.sh triage archive --scan
+#   orca.sh triage archive --scan [--fetch]
 #   orca.sh triage archive <run-dir>
 #   orca.sh triage unarchive <run-dir>
 #   orca.sh triage claim [--steal] [--runid <id>] <run-dir> <note>
@@ -114,12 +115,13 @@
 #       trunk.
 #   BRANCH:<TAB>feature/<slug><TAB>merged|unmerged|unknown<TAB>ahead:<n|unknown><TAB><run-dir|orphan>
 #       Integration branches — feature/* with no -W<N>-shaped suffix —
-#       tested against the trunk. ahead:<n> counts the commits the trunk
-#       lacks, so "unmerged by one WIP commit" and "unmerged by the whole
+#       tested against the trunk, and merged too when the trunk's
+#       upstream remote-tracking ref (<trunk>@{upstream}) holds them.
+#       ahead:<n> counts the commits the trunk lacks, so "unmerged by one WIP commit" and "unmerged by the whole
 #       feature" read differently.
 #   ITEMBR:<TAB>feature/<slug>-<ID><TAB>merged|unmerged|unknown<TAB><run-dir|orphan>
 #       Item branches (-W<N>-shaped suffix), tested against their
-#       integration branch — or against the trunk when that branch is gone
+#       integration branch — or against the trunk (or its upstream) when that branch is gone
 #       (landed and deleted), unknown when neither target exists. merged
 #       means a lossless prune; unmerged corroborates a kept blocked item.
 #   WORKTREE:<TAB><path><TAB><branch|detached><TAB><run-dir|orphan>
@@ -175,6 +177,11 @@
 # worktrees first, then branches, never --force — and writes the marker
 # recording each removal and branch tip. TAB-separated:
 #
+#   FETCH:<TAB>ok|failed|none<TAB><upstream|detail>
+#       --scan --fetch only, first: the trunk's upstream remote-tracking
+#       ref (<trunk>@{upstream}) refreshed by one fetch of that ref alone
+#       — no branch and no remote configuration written. failed or none
+#       is not an error: the scan goes on against the local refs.
 #   ARCHIVABLE:<TAB><run-dir><TAB><evidence>     --scan: every gate passes
 #       (evidence is one plain line — script-composed, no free prose),
 #       followed by the footprint the write form will remove:
@@ -572,6 +579,42 @@ merged_state() { # <branch> <target>
   esac
 }
 
+# merged_trunk_state <branch> <trunk> — merged_state against the trunk,
+# also merged when the trunk's upstream remote-tracking ref
+# (<trunk>@{upstream}, when it resolves) holds the branch: work landed on
+# the remote reads landed before the local trunk is pulled.
+merged_trunk_state() {
+  local state up
+  state="$(merged_state "$1" "$2")"
+  if [[ "$state" != merged && -n "$2" ]] \
+    && up="$(g rev-parse -q --verify "$2@{upstream}^{commit}" 2>/dev/null)" \
+    && [[ "$(merged_state "$1" "$up")" == merged ]]; then
+    state=merged
+  fi
+  printf '%s\n' "$state"
+}
+
+# fetch_trunk_upstream — refreshes the trunk's upstream remote-tracking
+# ref once, writing only that ref: no branch, no remote configuration.
+# Fails open: one FETCH: line says what happened, and the scan goes on
+# against the local refs.
+fetch_trunk_upstream() {
+  local trunk up remote merge out
+  trunk="$(g symbolic-ref --short HEAD 2>/dev/null || true)"
+  up="$(g rev-parse -q --symbolic-full-name "$trunk@{upstream}" 2>/dev/null || true)"
+  remote="$(g config "branch.$trunk.remote" 2>/dev/null || true)"
+  merge="$(g config "branch.$trunk.merge" 2>/dev/null || true)"
+  if [[ -z "$trunk" || "$up" != refs/remotes/* || -z "$remote" || -z "$merge" ]]; then
+    printf 'FETCH:\tnone\tthe trunk has no upstream remote-tracking branch\n'
+    return 0
+  fi
+  if out="$(GIT_TERMINAL_PROMPT=0 g fetch --quiet --no-tags "$remote" "+$merge:$up" 2>&1)"; then
+    printf 'FETCH:\tok\t%s\n' "${up#refs/remotes/}"
+  else
+    printf 'FETCH:\tfailed\t%s\n' "$(printf '%s' "$out" | tr '\t\r\n' '   ' | tail -c 300)"
+  fi
+}
+
 collect_status() {
   local trunk
   trunk="$(g symbolic-ref --short HEAD 2>/dev/null || true)"
@@ -591,11 +634,12 @@ collect_status() {
         # test; empty when the trunk is unknown too.
         target="$trunk"
       fi
+      if [[ "$target" == "$trunk" ]]; then state="$(merged_trunk_state "$ref" "$trunk")"; else state="$(merged_state "$ref" "$target")"; fi
       printf 'ITEMBR:\t%s\t%s\t%s\n' \
-        "$ref" "$(merged_state "$ref" "$target")" "$(run_join "$slug")"
+        "$ref" "$state" "$(run_join "$slug")"
     else
       slug="${ref#feature/}"
-      state="$(merged_state "$ref" "$trunk")"
+      state="$(merged_trunk_state "$ref" "$trunk")"
       if [[ "$state" == unknown ]]; then
         ahead="unknown"
       else
@@ -749,7 +793,7 @@ archive_gate() { # <run-dir> <status-output> <worktree-records> <footprint>
     [[ "$kind" == worktree ]] || continue
     nwt=$((nwt + 1))
     doomed="$doomed$p"$'\n'
-    if [[ "$wb" == detached && "$head" != - && "$(merged_state "$head" "$trunk")" != merged ]]; then
+    if [[ "$wb" == detached && "$head" != - && "$(merged_trunk_state "$head" "$trunk")" != merged ]]; then
       unmerged="$unmerged${p##*/}(detached, unmerged) "
     fi
   done <<EOF
@@ -820,17 +864,23 @@ EOF
 }
 
 cmd_archive() {
-  local scan=0 dir stat wts fp verdict detail
+  local scan=0 fetch=0 dir stat wts fp verdict detail
   while [[ "${1:-}" == --* ]]; do
     case "$1" in
       --scan)
         scan=1
         shift
         ;;
-      *) triage_fail BAD_ARGS "unknown flag '$1' — usage: triage.sh archive --scan | triage.sh archive <run-dir>" ;;
+      --fetch)
+        fetch=1
+        shift
+        ;;
+      *) triage_fail BAD_ARGS "unknown flag '$1' — usage: triage.sh archive --scan [--fetch] | triage.sh archive <run-dir>" ;;
     esac
   done
+  [[ "$fetch" -eq 0 || "$scan" -eq 1 ]] || triage_fail BAD_ARGS "--fetch goes with --scan"
   triage_resolve_repo
+  [[ "$fetch" -eq 0 ]] || fetch_trunk_upstream
   stat="$(collect_status)"
   wts="$(worktree_records)"
 

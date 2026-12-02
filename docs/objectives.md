@@ -7,6 +7,7 @@ An objective is a long-lived unit of work: discussed into decisions, planned int
                      → phase plan → plan review → confirm → phase loop → final verification → report
 /orca:open [obj]     → digest → discussion · planning · phase loop, by state
 /orca:loop [change]  → one small phase added to this session's objective, run now
+/orca:auto           → this session's objective runs on unattended: decisions made, unrunnable checks deferred
 /orca:archive        → retire it, landed or abandoned; --undo restores it
 ```
 
@@ -23,6 +24,7 @@ Objectives need the bare-repo-with-worktrees layout but not bypass mode: the ses
 - [The report and follow-ups](#the-report-and-follow-ups)
 - [Re-opening: `/orca:open`](#re-opening-orcaopen)
 - [One more phase: `/orca:loop`](#one-more-phase-orcaloop)
+- [Unattended: `/orca:auto`](#unattended-orcaauto)
 - [Review and PR](#review-and-pr)
 - [Archive and undo](#archive-and-undo)
 - [The objective band](#the-objective-band)
@@ -303,6 +305,10 @@ Routing by state:
 ## One more phase: `/orca:loop`
 
 `/orca:loop [instructions]` works only in a session that owns an objective (`objective current`). It refuses with no objective (pointing at `/orca:new` and `/orca:open`), while a phase is `active` or `blocked`, or while a decision is open. Otherwise the session writes one phase block from the conversation — title, goal, one to three acceptance lines, `**Source:** loop` — without asking the user to confirm it, adds it with `objective phase-add <dir> <block-file>` (no planner, no plan review), and runs that one phase through the phase loop, then the final verification. Work it cannot describe in a few lines goes to the objective's discussion instead.
+
+## Unattended: `/orca:auto`
+
+`/orca:auto [instructions]` works only in a session that owns an objective (`objective current`), and carries it on from its derived state as `/orca:open` routes it — with every ask of the discussion's go, the planning gate, and the phase loop answered by the session instead of the user, until the pass ends. Each answer is recorded as the loop's rulings are: through `rounds record` where the action names one, and as a decided entry in `decisions.md` whose `**Why:**` says it was decided unattended. A check that cannot run is deferred — a `checks-override` reading `deferred: <why>`, its steps recorded as follow-ups — instead of stopping the phase. Only a permission prompt, a declined worktree move, an unavailable reviewer, `diverged` history, or a typed failure the loop stops on ends the pass early. The close lists the decisions it made and the checks it deferred. See [commands](commands.md#orcaauto-instructions).
 
 ## Review and PR
 

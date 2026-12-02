@@ -15,6 +15,7 @@ A [Claude Code](https://claude.com/claude-code) plugin for autonomous, multi-age
 /orca:retry              # finish a run's blocked items, after resolving them with you
 /orca:followup           # turn a run's optional follow-ups into the next brief
 /orca:loop [change]      # one small phase in this session's objective: implement, review, fix until clean, commit
+/orca:auto               # let this session's objective run unattended: decide instead of asking, defer what can't run
 /orca:status             # read-only dashboard: what's in flight and what to do next
 /orca:archive            # retire landed runs, and objectives landed or abandoned
 /orca:council <question> # one question to several models at once, answers merged
@@ -135,6 +136,8 @@ Full detail for each is in [docs/commands.md](docs/commands.md).
 **`/orca:followup [run]`** — Lets you pick from a finished run's optional follow-ups (deferred findings, known gaps) and writes them into a new brief for `/orca:run`.
 
 **`/orca:loop [instructions]`** — For a change too small to plan, inside the objective this session has open: your session writes it as one short phase from the conversation, without asking you to confirm it, and runs it through the objective's phase loop — implemented, independently reviewed round after round until no Critical/High finding remains, and committed in the objective's worktree. Outside an objective it refuses and points at `/orca:new` and `/orca:open`; work it can't describe in a few lines goes to the objective's discussion.
+
+**`/orca:auto [instructions]`** — For when you step away (overnight, say): the objective this session has open keeps going without you. Every question its planning gate and phase loop would put to you — the plan confirmation, the implementer's questions, disputed findings, stalls, red checks, a failed final verification — your session decides itself and records as a decision. A check it cannot run right now (a locked screen, a missing service) is deferred, with the steps to run it recorded as follow-ups, and the work goes on. Only what needs your hands stops it: a permission prompt, the reviewer unavailable, rewritten history. When the running phases are finished it closes with every decision it made and everything it deferred. Outside an objective it refuses and points at `/orca:new` and `/orca:open`.
 
 **`/orca:status [run]`** — A read-only dashboard combining `.orca/` state and git: interrupted runs, queued briefs, objectives by state, unmerged deliverables, leftover branches and worktrees, each naming the command that handles it. It suggests cleanup commands where deletion is provably safe but never runs them.
 
@@ -275,7 +278,7 @@ Bypass mode applies to the **whole session**, not just the run, so a dedicated s
 
 | Path | Contents |
 |---|---|
-| `skills/<name>/SKILL.md` | The fourteen skills. |
+| `skills/<name>/SKILL.md` | The fifteen skills. |
 | `agents/<stage>.md` | The twenty-five agents, loaded as `orca:<stage>`. |
 | `scripts/orca.sh`, `scripts/lib.sh`, `scripts/verbs/` | The [orca CLI](docs/cli.md). |
 | `scripts/*.workflow.js` | Workflow scripts: the work loop, the spec gate, research. |

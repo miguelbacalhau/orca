@@ -2,7 +2,7 @@
 
 Every user-facing skill in detail. The [README](../README.md#commands) has the one-paragraph versions.
 
-**Run, objective, or loop.** A run (`/orca:run`) takes one confirmed brief to a finished deliverable autonomously: a spec, parallel work items, one report, and `/orca:retry` and `/orca:followup` for what comes after. An objective (`/orca:new`, then `/orca:open` in any later session) is for work you expect to come back to, with you deciding along the way: a recorded discussion, a reviewed plan of sequential phases on one branch, each phase reviewed round by round, and more decisions and phases whenever there is more to do. `/orca:loop` adds one small phase to the objective your session has open; outside an objective it refuses. A small fix on a run's deliverable is done by hand, or through `/orca:review`'s address flow.
+**Run, objective, or loop.** A run (`/orca:run`) takes one confirmed brief to a finished deliverable autonomously: a spec, parallel work items, one report, and `/orca:retry` and `/orca:followup` for what comes after. An objective (`/orca:new`, then `/orca:open` in any later session) is for work you expect to come back to, with you deciding along the way: a recorded discussion, a reviewed plan of sequential phases on one branch, each phase reviewed round by round, and more decisions and phases whenever there is more to do. `/orca:loop` adds one small phase to the objective your session has open, and `/orca:auto` lets that objective run unattended; outside an objective both refuse. A small fix on a run's deliverable is done by hand, or through `/orca:review`'s address flow.
 
 - [`/orca:run`](#orcafeature-idea)
 - [`/orca:new`](#orcanew-idea)
@@ -12,6 +12,7 @@ Every user-facing skill in detail. The [README](../README.md#commands) has the o
 - [`/orca:retry`](#orcaretry-run)
 - [`/orca:followup`](#orcafollowup-run)
 - [`/orca:loop`](#orcaloop-instructions)
+- [`/orca:auto`](#orcaauto-instructions)
 - [`/orca:status`](#orcastatus-run)
 - [`/orca:archive`](#orcaarchive-run-or-objective)
 - [`/orca:council`](#orcacouncil-question-or-instruction)
@@ -134,6 +135,18 @@ Adds one small phase to the objective this session has open and runs it now — 
 6. **Verify.** The objective's final verification runs on the finished branch, as after a planned pass; a regression it finds becomes one more phase.
 
 The phase's files live in the objective's `phases/P<n>/` and stay; an interrupted phase is resumed by `/orca:open`.
+
+## `/orca:auto [instructions]`
+
+Lets the objective this session has open run unattended — for when you step away. It works only inside an objective (`objective current`); with none it refuses and points at `/orca:new` and `/orca:open`. Any argument is extra instructions for this stretch.
+
+The session carries the objective on from where it stands, as `/orca:open` would route it, and until the pass ends it never stops to ask:
+
+- **Decisions.** Every ask of the planning gate and the phase loop — the plan confirmation, the implementer's questions, a disputed Critical/High, a stall, a checks failure that will not clear, a failed final verification, an open decision left from the discussion — gets the session's own ruling, leaning to the narrowest option, recorded as a decided entry in `decisions.md` whose `**Why:**` says it was decided unattended. Nothing is left for later, and nothing widens the objective beyond its idea: such a question is deferred and listed.
+- **Deferred verification.** A check that cannot run right now — not one that runs and fails — is deferred: the implementer records the steps to run it as follow-ups and keeps implementing, a check red only because it could not run is recorded as a `checks-override` reading `deferred: <why>`, and a finding that only says the work is unverified is declined on the same reason. A check that runs and fails is fixed through the rounds as usual.
+- **Stops.** Only what needs your hands: a permission prompt (so run it in bypass mode), a declined worktree move, the reviewer unavailable, history rewritten under the base, a verb failure the loop stops on.
+
+The close is the loop's usual one plus two lists: **Decisions made** (id, question, choice, why) and **Deferred** (what, why it could not run, the follow-up ids holding its steps).
 
 ## `/orca:status [run]`
 

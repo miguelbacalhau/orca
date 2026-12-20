@@ -1,8 +1,8 @@
 ---
-description: The read-only dashboard — the answer to "where was I?" in a repository orca has worked in. Joins the .orca/ picture (interrupted and unlaunched runs, finished runs and their leftovers, queued briefs, objectives by derived state) with git ground truth (unmerged feature/<slug> deliverables, kept item branches, leftover orca-* worktrees, orphans from abandoned runs) into one screen grouped by next action, each state naming the skill that owns it — /orca:run, /orca:retry, /orca:followup, /orca:open, /orca:review, /orca:pr, /orca:archive. Strictly read-only: it prescribes cleanup commands for provably safe deletions but never runs them, launches nothing, and invokes no other skill. With an argument, only the matching run's states render. Use it reflexively; the skills it points at re-derive state themselves, so nothing depends on status having run.
+description: Use when the user asks where things stand in a repository orca works in — what is running, finished, blocked, or left over, and what to do next. Read-only: lists runs, objectives, branches, and worktrees with the command that owns each, and changes nothing.
 args: <optional run directory or slug fragment>
 user-invocable: true
-disable-model-invocation: true
+disable-model-invocation: false
 ---
 
 # Orca: status
@@ -10,6 +10,10 @@ disable-model-invocation: true
 Every other skill that reads orca's state immediately starts *doing* something with it — feature resumes, retry retries, followup writes a brief. This skill is the way to just look. It joins two fact sources — what `.orca/` records and what git actually holds — and renders one screen grouped by what the user can do about each thing, every state pointing at the skill that owns it. It looks, it routes, and it gets out of the way: the named skill's own triage re-derives state at invocation time, so nothing depends on status having been run, and status going stale mid-conversation costs nothing.
 
 The cross-reference is where the value lives. A `DONE clean` run whose `feature/<slug>` is unmerged is *delivered but not landed* — a different next move than the same run with the branch merged or gone (*fully landed*, the happiest state). A finished run's kept item branches corroborate its blocked items. A branch or worktree matching no surviving run directory is an orphan from an abandoned or pre-plugin run — and whether that orphan is safe to delete is provable from its ahead-count, not guessed from its provenance.
+
+**What it shows.** The `.orca/` picture — interrupted and unlaunched runs, finished runs and their leftovers, queued briefs, objectives by derived state — joined with git ground truth — unmerged `feature/<slug>` deliverables, kept item branches, leftover `orca-*` worktrees, orphans from abandoned runs — on one screen grouped by next action, each state naming the skill that owns it: `/orca:run`, `/orca:retry`, `/orca:followup`, `/orca:open`, `/orca:review`, `/orca:pr`, `/orca:archive`. It prescribes cleanup commands for provably safe deletions and never runs them; it launches nothing and invokes no other skill. With an argument, only the matching run's states render.
+
+**When the session invokes this.** Only to answer the user's question about where things stand — what is running, done, blocked, or left over. Never as a preamble to another skill: each skill it points at derives its own state when it runs, so nothing is gained by looking first.
 
 ## Step 0: Gather the facts
 

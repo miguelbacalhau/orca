@@ -11,7 +11,7 @@
 // args: {
 //   prompt      the question — the user's own words verbatim, or, when
 //               the session composed the council from its conversation,
-//               the question the user approved
+//               the question the session composed and showed the user
 //   brief       optional — the session's context summary for a composed
 //               council: the user's premises, the session's conclusions
 //               as separate assertions, what was rejected. It reaches

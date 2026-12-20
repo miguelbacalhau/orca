@@ -1,8 +1,8 @@
 ---
-description: Add one small phase to this session's orca objective and run it now — no planner, no plan review, no confirmation. Works only inside an objective this session opened with `/orca:new` or `/orca:open`; anywhere else it refuses and points at them, and it refuses while a phase is mid-loop or blocked, or a decision is open. The instructions become a short phase entry written from the conversation, unconfirmed; work that cannot be stated in a few lines without asking goes to the objective's discussion instead. The phase then runs through the objective's phase loop in its worktree: one `orca:objective-implement` agent implements, fixes every round, and commits, each round's review runs in a fresh reviewer agent (Codex by default, Claude as fallback), and the round engine decides every next step until a round reports no Critical/High finding. A final verification of the whole branch follows, and a regression it finds becomes one more phase. Disputed Critical/High findings, stalls, and the implementer's questions go to the user and are recorded as decisions. The commit is attribution-checked, and the phase's entry and follow-ups land in the objective's report.
+description: Use when the user asks for a small, clearly stated change inside the orca objective this session has open. Adds it as one phase and runs it now: implemented, independently reviewed, committed. Refuses outside an owned objective, while a phase is active or blocked, or while a decision is open.
 args: <optional instructions>
 user-invocable: true
-disable-model-invocation: true
+disable-model-invocation: false
 ---
 
 # Orca: loop
@@ -10,6 +10,10 @@ disable-model-invocation: true
 A small change inside an objective still deserves an independent review. This skill is the shortest path that keeps one: it writes the change as one phase of this session's objective and runs it through the objective's phase loop — an implementer builds it in the objective's worktree, a fresh reviewer attacks it each round, and the round engine decides what happens next until a round comes back with no Critical/High and the commit stands.
 
 You — this session — write the phase entry and sequence the loop; you never edit code. Shell calls go through `bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh` with your own Bash tool — the work loop's verb hook plays no part, so the loop needs no bypass mode.
+
+**What it does.** No planner, no plan review, no confirmation: the instructions become a short phase entry written from the conversation, and work that cannot be stated in a few lines without asking goes to the objective's discussion instead. The phase runs through the objective's phase loop in its worktree — one `orca:objective-implement` agent implements, fixes every round, and commits; each round's review runs in a fresh reviewer agent (Codex by default, Claude as fallback); the round engine decides every next step until a round reports no Critical/High finding. Once every phase of the objective is done, a final verification of the whole branch follows, and a regression it finds becomes one more phase; while other phases are still pending it waits for them. Disputed Critical/High findings, stalls, and the implementer's questions go to the user and are recorded as decisions. The commit is attribution-checked, and the phase's entry and follow-ups land in the objective's report.
+
+**When the session invokes this.** Only for a change the user asked for in this conversation — never for one the session thought of, and never to carry out a plan's phases (the phase loop runs those). Step 1's gate applies as always. Before adding the phase, name it in one line — its title and what it will change — so the user sees what is about to run; that line is not a question, and the phase is added in the same turn.
 
 ## Step 1: Gate
 
@@ -65,7 +69,7 @@ A second failure of the same kind goes to the user.
 
 ## Step 3: Run it
 
-Read `${CLAUDE_PLUGIN_ROOT}/skills/new/loop.md` and follow it **for this one phase** — the `phase` the frame named — with `<dir>` and the held worktree and reviewer. Then follow its final verification (Step 8), as that file says: every phase is done again, and the branch has moved. A fix phase the verification adds runs in this pass too. Its report entry and follow-ups are ordinary phase output, and its close is this skill's close; add the phase entry the loop worked to.
+Read `${CLAUDE_PLUGIN_ROOT}/skills/new/loop.md` and follow it **for this one phase** — the `phase` the frame named — with `<dir>` and the held worktree and reviewer. Then, when every phase of the objective is done again (no other phase is still pending), follow its final verification (Step 8), as that file says: the branch has moved. With phases still pending there is no verification yet — it runs once they are done. A fix phase the verification adds runs in this pass too. Its report entry and follow-ups are ordinary phase output, and its close is this skill's close; add the phase entry the loop worked to.
 
 ## Guidelines
 

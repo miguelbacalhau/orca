@@ -1,8 +1,8 @@
 ---
-description: Convene a council on one read-only question about the repository — the same prompt put to several independent agents on different models in parallel (by default Opus, Fable, and Codex on gpt-6-astra), each blind to the others, then merged in this session into one answer with every claim's agreement counted and every contradiction settled against the code. The argument is a question, passed to the seats verbatim, or an instruction that points the council at this conversation ("validate what we just worked out"), from which the session composes the question and a labelled context brief for the user's approval. Use for questions, investigations, and design critiques where a second and third opinion from a different model is worth the cost — "why does X happen", "what breaks if we change Y", "is this design sound". Never edits anything, never persists the result. The roster comes from the `council` key in `.orca/config` (orca:config); not part of a run.
+description: Use when the user asks for a second opinion, a council, or independent validation of a question, investigation, or design about this repository. Puts one read-only question to several models in parallel and merges their answers by agreement. Costs several model runs.
 args: <a question, or an instruction drawing on this conversation>
 user-invocable: true
-disable-model-invocation: true
+disable-model-invocation: false
 ---
 
 # Orca: council
@@ -10,6 +10,10 @@ disable-model-invocation: true
 One question, several minds. Every seat gets the identical prompt in a fresh context and never sees another seat's answer; the council's diversity is its models, not its instructions. Then you — this session — merge what came back. The seats answer in evidence-anchored claims precisely so the merge is a matching and adjudication job, not a reading-of-three-essays job.
 
 Read-only end to end: the seats can't write, Codex runs sandboxed read-only, and you write nothing to `.orca/` or the repository. The answer lives in this conversation; if the user wants it saved, they will say so.
+
+**What it is.** The same prompt goes to several independent agents on different models in parallel — by default Opus, Fable, and Codex on gpt-6-astra; the roster is the `council` key in `.orca/config` (`/orca:config`) — each blind to the others, and this session merges the answers into one, with every claim's agreement counted and every contradiction settled against the code. It suits questions, investigations, and design critiques where a second and third opinion from a different model is worth the cost: "why does X happen", "what breaks if we change Y", "is this design sound". It is not part of a run, never edits anything, and never persists the result.
+
+**When the session invokes this.** Only when the user asked for other opinions, or took up an offer of one — an objective's discussion may offer it for a judgment call. Never for a question this session can answer itself: a council costs several model runs. The composed prompt and brief are shown and the council convened in the same turn, as Step 1's Composing says, whoever invoked it.
 
 ## Step 1: The question
 
@@ -24,7 +28,7 @@ A question that asks for changes ("implement…", "fix…", "refactor…") is ou
 
 ### Composing
 
-You write two things, and the user's approval stands between them and the seats:
+You write two things, and the user sees both before the seats answer:
 
 - **`prompt`** — the question the council answers. Carry the user's own words wherever the conversation has them; a question you phrase yourself is plain and neutral, never leading toward the answer the session reached.
 - **`brief`** — the context the seats would otherwise lack, in three labelled parts:
@@ -34,7 +38,7 @@ You write two things, and the user's approval stands between them and the seats:
 
   It is a briefing, not a transcript: only what bears on the question, and never instructions to the seats about where to look or what to conclude. A brief with nothing in any part is omitted, not sent empty.
 
-Show the user the composed `prompt` and `brief` together, then stop and wait. Convene only on their approval; when they correct either, apply the correction and show it again. The brief is the session framing its own work — the user's read is the check on it.
+Show the user the composed `prompt` and `brief` together, and convene in the same turn — go straight on to Step 2. Never stop to ask whether they are right: the user reads them while the council sits. The brief is the session framing its own work, and showing it is the check on it — when the user corrects either, apply the correction, show it again, and convene again with the corrected input; the earlier answer is set aside. Hold every convening's `SCRATCH:` path, the superseded ones too: a council set aside is still cleaned up (Step 5).
 
 ## Step 2: Seat the council
 
@@ -59,7 +63,7 @@ Invoke the Workflow tool with `scriptPath: "${CLAUDE_PLUGIN_ROOT}/scripts/counci
 args: { prompt, brief, root, members: [{ seat, name, kind, model }], pluginRoot, scratch }
 ```
 
-`prompt` is the question from Step 1, `brief` the approved brief — omitted for a self-contained question, `root` the `ROOT:` value, `members` one object per `MEMBER:` line (seat as an integer, the rest verbatim), `pluginRoot` the substituted `${CLAUDE_PLUGIN_ROOT}`, and `scratch` the `SCRATCH:` value — omitted when there is none. Tell the user in one line who is sitting (and who was dropped, with the reason) while it runs. The workflow runs in the background: wait for its task notification, and never fabricate a seat's answer. The runId is throwaway — never persist or resume it.
+`prompt` is the question from Step 1, `brief` the brief shown to the user — omitted for a self-contained question, `root` the `ROOT:` value, `members` one object per `MEMBER:` line (seat as an integer, the rest verbatim), `pluginRoot` the substituted `${CLAUDE_PLUGIN_ROOT}`, and `scratch` the `SCRATCH:` value — omitted when there is none. Tell the user in one line who is sitting (and who was dropped, with the reason) while it runs. The workflow runs in the background: wait for its task notification, and never fabricate a seat's answer. The runId is throwaway — never persist or resume it.
 
 It returns `{ members: [...] }` in seat order. Each has `status`:
 
@@ -91,7 +95,7 @@ In this order, compact:
 5. **Contradictions** — each with how it was settled (or why it couldn't be).
 6. **Open questions** — merged and deduplicated across the seats.
 
-Then remove the scratch directory, if there was one: `rm -rf <SCRATCH>` — only the exact `SCRATCH:` path the resolve printed, never anything derived from it.
+Then remove the scratch directory, if there was one: `rm -rf <SCRATCH>` — only the exact `SCRATCH:` path the resolve printed, never anything derived from it. A council superseded by a corrected one has a scratch directory of its own: remove it the same way once its workflow has finished — its answer is discarded, never its cleanup.
 
 ## Guidelines
 

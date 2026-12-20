@@ -69,6 +69,10 @@ export type OrcaPin = {
   // The worktree the agent is bound to; null for a workflow agent that is
   // known and not pinned (its line named no usable worktree, or it is blocked).
   worktree: string | null
+  // The repository root the worktree sits under, when it is not the directory
+  // that holds it: a spike's scratch worktree is at <root>/.orca/spikes/<name>.
+  // Absent on a binding made before this key existed; the parent is used then.
+  root?: string
   // Started by a workflow script's agent(): bound by id and dropped when it
   // stops. false for an Agent-tool agent, whose spawn ran it in the worktree
   // and whose binding is kept for the session.

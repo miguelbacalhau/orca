@@ -1235,6 +1235,7 @@ Phases: 1 of 3 done
 Action: P2 · review round 2 · gating 1, minor 0, out of scope 3
 Final verification: none
 Baseline: none
+Spikes: none
 Follow-ups: 1 open
 Last report entry: P1 — Token bucket — abcdef0"
   if [ "$output" != "$want" ]; then
@@ -3041,6 +3042,585 @@ restore_case() {
   assert_fail_reason ARCHIVED
   run orca objective phase-add "$D" "$D/phases.md"
   assert_fail_reason ARCHIVED
+}
+
+# ---- spikes -----------------------------------------------------------
+
+# spike <minutes> <question> — spike-start with the question on stdin;
+# sets S (the id), SW (the scratch worktree), SF (the spike file), SD
+# (the draft path).
+spike() {
+  run bash -c "printf '%s\n' \"\$2\" | bash '$SCRIPTS/orca.sh' objective spike-start '$D' \"\$1\" -" _ "$1" "$2"
+  [ "$status" -eq 0 ] || { printf '%s\n' "$output" >&2; return 1; }
+  S="$(frame_value id)" SW="$(frame_value worktree)" SF="$(frame_value spike)" SD="$(frame_value draft)"
+}
+
+# findings <verdict> <answer> — the agent's draft for spike $S.
+findings() {
+  printf '**Verdict:** %s\n**Answer:** %s\n\n## Tried\n\n- ran it\n\n## Learned\n\n- it works\n\n## Limits\n\n- only on macOS\n\n\n' "$1" "$2" >"$SD"
+}
+
+@test "spike-start: ids from S1, never reused; a detached scratch worktree at the branch tip; the file's header and question" {
+  new_objective alpha
+  local tip
+  tip="$(git -C "$R/main" rev-parse feature/alpha)"
+  spike 20 $'\n\nDoes the cache survive a restart?\nA yes is: the second run reads it.\n\n'
+  [ "$S" = S1 ]
+  [ "$SW" = "$R/.orca/spikes/${D##*/}-S1" ]
+  [ "$SF" = "$D/spikes/S1.md" ]
+  [ "$SD" = "$D/spikes/S1.draft.md" ]
+  [ "$(frame_value commit)" = "$tip" ]
+  [ "$(frame_value minutes)" = 20 ]
+  [ "$(git -C "$SW" rev-parse HEAD)" = "$tip" ]
+  ! git -C "$SW" symbolic-ref -q HEAD || return 1
+  [ ! -e "$SD" ]
+  [ ! -e "$R/orca-alpha" ]
+  local started
+  started="$(sed -n 's/^\*\*Started:\*\* //p' "$SF")"
+  [[ "$started" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 1
+  printf '# S1 — Does the cache survive a restart?\n**State:** running\n**Commit:** `%s`\n**Timebox:** 20m\n**Started:** %s\n\n## Question\n\nDoes the cache survive a restart?\nA yes is: the second run reads it.\n' \
+    "$tip" "$started" | cmp - "$SF"
+  # the next id is past every trace of an earlier one: file, draft, worktree
+  spike 5 'Second?'
+  [ "$S" = S2 ]
+  findings yes 'it does'
+  run orca objective spike-end "$D" S2
+  [ "$status" -eq 0 ]
+  spike 5 'Third?'
+  [ "$S" = S3 ]
+  rm "$D/spikes/S3.md"
+  spike 5 'Fourth, though S3 left only its worktree?'
+  [ "$S" = S4 ]
+  git -C "$R/main" worktree remove --force "$R/.orca/spikes/${D##*/}-S3"
+  git -C "$R/main" worktree remove --force "$SW"
+  rm "$D/spikes/S4.md" && : >"$D/spikes/S7.draft.md"
+  spike 5 'After a stray draft?'
+  [ "$S" = S8 ]
+  # a long first line is cut for the heading, kept whole in the question
+  spike 5 "$(printf 'x%.0s' $(seq 1 150))"
+  [ "$(sed -n '1s/^# S[0-9]* — //p' "$SF" | LC_ALL=C wc -c)" -le 101 ]
+  grep -qx "$(printf 'x%.0s' $(seq 1 150))" "$SF"
+}
+
+@test "spike-start: at the base commit when the branch is gone; it sees the phases done, not uncommitted work; runs with a decision open and a phase active" {
+  opened alpha
+  decision D1 open 'Undecided?'
+  phase P1 active 'Middleware'
+  commit_in "$W" done.txt
+  echo dirt >"$W/uncommitted.txt"
+  spike 15 'Is it there?'
+  [ -f "$SW/done.txt" ]
+  [ ! -e "$SW/uncommitted.txt" ]
+  [ "$(git -C "$SW" rev-parse HEAD)" = "$(git -C "$W" rev-parse HEAD)" ]
+  # another session owns the objective: still no gate
+  CLAUDE_CODE_SESSION_ID=sess-other spike 15 'From elsewhere?'
+  [ "$S" = S2 ]
+
+  new_objective beta
+  git -C "$R/main" branch -D feature/beta >/dev/null
+  spike 15 'No branch?'
+  [ "$(frame_value commit)" = "$(git -C "$R/main" rev-parse main)" ]
+  [ "$(git -C "$SW" rev-parse HEAD)" = "$(git -C "$R/main" rev-parse main)" ]
+}
+
+@test "spike-start: bad minutes, an empty question, a missing file, a bad or archived objective fail typed and leave nothing" {
+  new_objective alpha
+  local m
+  for m in 0 121 1.5 abc '' -3 007; do
+    run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' '$m' -"
+    assert_fail_reason BAD_ARGS
+  done
+  run bash -c "printf '\n  \n\n' | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  assert_fail_reason BAD_ARGS
+  run orca objective spike-start "$D" 10 "$BATS_TEST_TMPDIR/nope"
+  assert_fail_reason NO_FILE
+  run orca objective spike-start "$D" 10
+  assert_fail_reason BAD_ARGS
+  run orca objective spike-start "$R/.orca" 10 -
+  assert_fail_reason BAD_DIR
+  [ ! -e "$D/spikes" ]
+  [ ! -e "$R/.orca/spikes" ]
+  # from a file
+  printf 'From a file?\n' >"$BATS_TEST_TMPDIR/q"
+  run orca objective spike-start "$D" 120 "$BATS_TEST_TMPDIR/q"
+  [ "$status" -eq 0 ]
+  grep -qx 'From a file?' "$D/spikes/S1.md"
+  grep -qx '\*\*Timebox:\*\* 120m' "$D/spikes/S1.md"
+  # a symlinked spikes directory is refused
+  new_objective beta
+  ln -s "$BATS_TEST_TMPDIR" "$D/spikes"
+  run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  assert_fail_reason WRITE_ERROR
+  rm "$D/spikes"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  assert_fail_reason ARCHIVED
+  [ ! -e "$D/spikes" ]
+  [ -z "$(ls "$R/.orca/spikes" | grep beta || true)" ]
+}
+
+@test "spike-end: folds the draft in, removes the draft and the worktree — a dirty one too; a second end is ended=no" {
+  new_objective alpha
+  spike 20 'Does it work?'
+  echo scratch >"$SW/try.sh"
+  echo edit >>"$SW/seed.txt"
+  findings partial 'on macOS only'
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value ended)" = yes ]
+  [ "$(frame_value state)" = 'done' ]
+  [ "$(frame_value verdict)" = partial ]
+  [ "$(frame_value removed)" = yes ]
+  [ "$(frame_value spike)" = "$SF" ]
+  [ ! -e "$SW" ]
+  [ ! -e "$SD" ]
+  ! git -C "$R/main" worktree list | grep -q '/.orca/spikes/' || return 1
+  local started ended commit
+  started="$(sed -n 's/^\*\*Started:\*\* //p' "$SF")" ended="$(sed -n 's/^\*\*Ended:\*\* //p' "$SF")"
+  commit="$(git -C "$R/main" rev-parse feature/alpha)"
+  [[ "$ended" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || return 1
+  printf '# S1 — Does it work?\n**State:** done\n**Commit:** `%s`\n**Timebox:** 20m\n**Started:** %s\n**Ended:** %s\n**Verdict:** partial\n**Answer:** on macOS only\n\n## Question\n\nDoes it work?\n\n## Tried\n\n- ran it\n\n## Learned\n\n- it works\n\n## Limits\n\n- only on macOS\n' \
+    "$commit" "$started" "$ended" | cmp - "$SF"
+  cp "$SF" "$BATS_TEST_TMPDIR/s1"
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value ended)" = no ]
+  [ "$(frame_value state)" = 'done' ]
+  [ "$(frame_value verdict)" = partial ]
+  [ "$(frame_value removed)" = absent ]
+  cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+  # a worktree that came back under an ended spike is swept, the file left alone
+  git -C "$R/main" worktree add --detach "$SW" main >/dev/null 2>&1
+  run orca objective spike-end "$D" S1 --abandon
+  [ "$(frame_value ended)" = no ]
+  [ "$(frame_value removed)" = yes ]
+  [ ! -e "$SW" ]
+  cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+}
+
+@test "spike-end: NO_SPIKE, NO_FINDINGS, and BAD_FINDINGS change nothing" {
+  new_objective alpha
+  run orca objective spike-end "$D" S1
+  assert_fail_reason NO_SPIKE
+  run orca objective spike-end "$D" one
+  assert_fail_reason BAD_ARGS
+  spike 20 'Does it work?'
+  run orca objective spike-end "$D" S1 --force
+  assert_fail_reason BAD_ARGS
+  cp "$SF" "$BATS_TEST_TMPDIR/s1"
+  run orca objective spike-end "$D" S1
+  assert_fail_reason NO_FINDINGS
+  local bad
+  for bad in $'**Verdict:** maybe\n**Answer:** x\n' $'**Answer:** x\n\n## Tried\n' $'**Verdict:** yes\n**Answer:**\n' \
+    $'**Verdict:** yes\n\n## Learned\n' $'**Verdict:** yes, mostly\n**Answer:** x\n'; do
+    printf '%s' "$bad" >"$SD"
+    run orca objective spike-end "$D" S1
+    assert_fail_reason BAD_FINDINGS
+    [ "$(cat "$SD"; echo x)" = "${bad}x" ]
+  done
+  cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+  [ -d "$SW" ]
+  git -C "$SW" rev-parse HEAD >/dev/null
+}
+
+@test "spike-end --abandon: with a draft it keeps what was found, without one it closes bare; it runs on an archived objective" {
+  new_objective alpha
+  spike 20 'First?'
+  printf 'no verdict yet\n\n## Tried\n\n- half of it\n' >"$SD"
+  run orca objective spike-end "$D" S1 --abandon
+  [ "$status" -eq 0 ]
+  [ "$(frame_value state)" = abandoned ]
+  [ "$(frame_value verdict)" = - ]
+  [ "$(frame_value removed)" = yes ]
+  [ ! -e "$SD" ]
+  [ ! -e "$SW" ]
+  grep -qx '\*\*State:\*\* abandoned' "$SF"
+  grep -q '^\*\*Ended:\*\* ' "$SF"
+  ! grep -q 'Verdict\|Answer\|no verdict yet' "$SF" || return 1
+  [ "$(sed -n '/^## Question$/,$p' "$SF")" = "$(printf '## Question\n\nFirst?\n\n## Tried\n\n- half of it')" ]
+
+  spike 20 'Second?'
+  run orca objective spike-end "$D" S2 --abandon
+  [ "$status" -eq 0 ]
+  [ "$(frame_value state)" = abandoned ]
+  [ "$(tail -1 "$SF")" = 'Second?' ]
+  [ ! -e "$SW" ]
+
+  # ended after the archive took the objective: it only cleans
+  spike 20 'Third?'
+  local sf="$SF" sw="$SW"
+  printf 'state=abandoned\n' >"$D/archived"
+  findings no 'it does not'
+  run orca objective spike-end "$D" S3
+  [ "$status" -eq 0 ]
+  [ "$(frame_value state)" = 'done' ]
+  [ "$(frame_value verdict)" = no ]
+  [ ! -e "$sw" ]
+  grep -qx '\*\*Verdict:\*\* no' "$sf"
+}
+
+@test "digest: the Spikes line counts them and names the running ones" {
+  new_objective alpha
+  run orca objective digest "$D"
+  has_line 'Spikes: none'
+  spike 5 'One?'
+  spike 5 'Two?'
+  spike 5 'Three?'
+  run orca objective digest "$D"
+  has_line 'Spikes: 3 (running: S1, S2, S3)'
+  SD="$D/spikes/S1.draft.md" findings yes ok
+  run orca objective spike-end "$D" S1
+  run orca objective spike-end "$D" S2 --abandon
+  run orca objective digest "$D"
+  [ "$status" -eq 0 ]
+  has_line 'Spikes: 3 (running: S3)'
+  run orca objective spike-end "$D" S3 --abandon
+  run orca objective digest "$D"
+  has_line 'Spikes: 3'
+  [ "$(printf '%s\n' "$output" | grep -n '^Spikes: ' | cut -d: -f1)" = "$(($(printf '%s\n' "$output" | grep -n '^Baseline: ' | cut -d: -f1) + 1))" ]
+}
+
+@test "archive --abandon sweeps a running spike: its file is abandoned, every scratch worktree of the objective goes, no other" {
+  opened alpha
+  spike 20 'Running at the archive?'
+  local sf="$SF" sw="$SW"
+  printf '**Verdict:** yes\n**Answer:** so far\n\n## Tried\n\n- one thing\n' >"$SD"
+  spike 20 'Ended before it?'
+  findings yes done
+  run orca objective spike-end "$D" S2
+  cp "$D/spikes/S2.md" "$BATS_TEST_TMPDIR/s2"
+  # a worktree with no spike file left
+  git -C "$R/main" worktree add --detach "$R/.orca/spikes/${D##*/}-S9" main >/dev/null 2>&1
+  # another objective's spike is not this archive's
+  local d1="$D"
+  new_objective beta
+  spike 20 'Mine stays?'
+  local other="$SW"
+  D="$d1"
+  cd "$R/main"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  [ "$(frame_value state)" = abandoned ]
+  [ ! -e "$sw" ]
+  [ ! -e "$R/.orca/spikes/${D##*/}-S9" ]
+  [ -d "$other" ]
+  grep -qx '\*\*State:\*\* abandoned' "$sf"
+  grep -q '^\*\*Ended:\*\* ' "$sf"
+  grep -qx -- '- one thing' "$sf"
+  [ ! -e "$D/spikes/S1.draft.md" ]
+  cmp "$D/spikes/S2.md" "$BATS_TEST_TMPDIR/s2"
+  [ "$(git -C "$R/main" worktree list | grep -c '/.orca/spikes/')" = 1 ]
+}
+
+@test "spike-start: the heading's title is at most 100 bytes, cut on a character boundary; a relative question file is the caller's" {
+  opened alpha
+  spike 5 "$(printf 'x%.0s' $(seq 1 150))"
+  local title
+  title="$(sed -n '1s/^# S1 — //p' "$SF")"
+  [ "$(printf '%s' "$title" | LC_ALL=C wc -c)" -le 100 ]
+  [ "$title" = "$(printf 'x%.0s' $(seq 1 97))…" ]
+  spike 5 "$(printf 'é%.0s' $(seq 1 80))"
+  title="$(sed -n '1s/^# S2 — //p' "$SF")"
+  [ "$(printf '%s' "$title" | LC_ALL=C wc -c)" -le 100 ]
+  [ "$title" = "$(printf 'é%.0s' $(seq 1 48))…" ]
+  # a relative path is read from the caller's directory, not the repository root
+  mkdir "$W/sub"
+  printf 'From the worktree?\n' >"$W/sub/question.md"
+  printf 'From the root?\n' >"$R/question.md"
+  cd "$W/sub"
+  run orca objective spike-start "$D" 10 question.md
+  [ "$status" -eq 0 ]
+  grep -qx 'From the worktree?' "$D/spikes/S3.md"
+}
+
+@test "spike-start: no id past S999999; a failed worktree add leaves no checkout, no registration, and no id taken" {
+  new_objective alpha
+  mkdir "$D/spikes"
+  : >"$D/spikes/S999999.draft.md"
+  run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  assert_fail_reason WRITE_ERROR
+  [ ! -e "$R/.orca/spikes/${D##*/}-S1000000" ]
+  [ ! -e "$D/spikes/S1000000.md" ]
+  rm "$D/spikes/S999999.draft.md"
+  # a post-checkout hook that fails after the checkout was made
+  local hooks
+  hooks="$(git -C "$R/main" rev-parse --path-format=absolute --git-common-dir)/hooks"
+  mkdir -p "$hooks"
+  printf '#!/bin/sh\nexit 1\n' >"$hooks/post-checkout"
+  chmod +x "$hooks/post-checkout"
+  run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  if [ "$status" -ne 0 ]; then
+    assert_fail_reason WORKTREE_FAILED
+    [ ! -e "$R/.orca/spikes/${D##*/}-S1" ]
+    [ ! -e "$D/spikes/S1.md" ]
+  fi
+  rm "$hooks/post-checkout"
+  [ "$(git -C "$R/main" worktree list | grep -c '/.orca/spikes/')" = "$([ "$status" -ne 0 ] && echo 0 || echo 1)" ]
+  [ "$status" -ne 0 ] || skip "this git does not fail worktree add on a failing post-checkout hook"
+  spike 5 'After the failure?'
+  [ "$S" = S1 ]
+}
+
+@test "spike-end: the first Verdict and Answer lines are the ones judged — an empty first value is BAD_FINDINGS and changes nothing" {
+  new_objective alpha
+  spike 20 'Does it work?'
+  cp "$SF" "$BATS_TEST_TMPDIR/s1"
+  local bad
+  for bad in $'**Verdict:** yes\n**Answer:**\n**Answer:** late\n' $'**Verdict:**\n**Verdict:** yes\n**Answer:** x\n' \
+    $'**Verdict:** yes\n**Answer:** \t \n' $'**Verdict:** yes\n**Answer:**\t\n\n## Tried\n**Answer:** below\n'; do
+    printf '%s' "$bad" >"$SD"
+    run orca objective spike-end "$D" S1
+    assert_fail_reason BAD_FINDINGS
+    [ "$(cat "$SD"; echo x)" = "${bad}x" ]
+    cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+    [ -d "$SW" ]
+  done
+  # the answer's markdown is kept as written
+  printf '**Verdict:**\tno \r\n**Answer:**  `flock` is **not** there  \n\n## Tried\n\n- it\n' >"$SD"
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value verdict)" = no ]
+  grep -qx '\*\*Answer:\*\* `flock` is \*\*not\*\* there' "$SF"
+}
+
+@test "spike-end: a repeated end reads the verdict from the header only — never from the question or the findings" {
+  new_objective alpha
+  spike 20 $'Which is right?\n**Verdict:** yes\n**State:** done'
+  run orca objective spike-end "$D" S1 --abandon
+  [ "$status" -eq 0 ]
+  [ "$(frame_value verdict)" = - ]
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value ended)" = no ]
+  [ "$(frame_value state)" = abandoned ]
+  [ "$(frame_value verdict)" = - ]
+  spike 20 $'And a done one?\n**Verdict:** yes'
+  findings no 'it is not'
+  run orca objective spike-end "$D" S2
+  [ "$(frame_value verdict)" = no ]
+  run orca objective spike-end "$D" S2
+  [ "$(frame_value ended)" = no ]
+  [ "$(frame_value verdict)" = no ]
+}
+
+@test "spike-end: a spike file that cannot be rewritten fails WRITE_ERROR with the file, the draft, and the worktree as they were" {
+  new_objective alpha
+  spike 20 'Does it work?'
+  findings yes 'it does'
+  cp "$SF" "$BATS_TEST_TMPDIR/s1"
+  cp "$SD" "$BATS_TEST_TMPDIR/d1"
+  chmod 555 "$D/spikes"
+  run orca objective spike-end "$D" S1
+  chmod 755 "$D/spikes"
+  assert_fail_reason WRITE_ERROR
+  cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+  cmp "$SD" "$BATS_TEST_TMPDIR/d1"
+  [ -d "$SW" ]
+  [ -z "$(find "$D/spikes" -name '.obj.*')" ]
+  # a symlinked spikes directory is not read through
+  mv "$D/spikes" "$BATS_TEST_TMPDIR/moved"
+  ln -s "$BATS_TEST_TMPDIR/moved" "$D/spikes"
+  run orca objective spike-end "$D" S1
+  assert_fail_reason NO_SPIKE
+  cmp "$BATS_TEST_TMPDIR/moved/S1.md" "$BATS_TEST_TMPDIR/s1"
+  [ -d "$SW" ]
+}
+
+@test "spike-end: of several at once exactly one ends the spike; one that cannot take the claim lock is CLAIM_BUSY" {
+  new_objective alpha
+  spike 20 'Raced?'
+  findings yes 'once'
+  local i
+  for i in 1 2 3 4 5; do
+    bash "$SCRIPTS/orca.sh" objective spike-end "$D" S1 >"$BATS_TEST_TMPDIR/end.$i" 2>&1 &
+  done
+  wait
+  [ "$(cat "$BATS_TEST_TMPDIR"/end.* | grep -c 'ended=yes')" = 1 ]
+  [ "$(cat "$BATS_TEST_TMPDIR"/end.* | grep -c 'ended=no')" = 4 ]
+  [ "$(grep -c '^\*\*Ended:\*\* ' "$SF")" = 1 ]
+  [ "$(grep -c '^## Tried$' "$SF")" = 1 ]
+  # held by another verb (an archive, say): the end waits, then refuses
+  spike 20 'Behind a lock?'
+  cp "$SF" "$BATS_TEST_TMPDIR/s2"
+  local blob
+  blob="$(printf 'host\t%s\n' "$$" | git -C "$R/main" hash-object -w --stdin)"
+  git -C "$R/main" update-ref "refs/orca/claim/${D##*/}" "$blob"
+  ORCA_OBJ_LOCK_TRIES=2 run orca objective spike-end "$D" S2 --abandon
+  assert_fail_reason CLAIM_BUSY
+  cmp "$SF" "$BATS_TEST_TMPDIR/s2"
+  [ -d "$SW" ]
+}
+
+@test "spike cleanup never follows a redirected .orca/spikes: spike-end and archive leave what is outside the repository alone" {
+  opened alpha
+  spike 20 'Redirected?'
+  mv "$R/.orca/spikes" "$BATS_TEST_TMPDIR/outside"
+  ln -s "$BATS_TEST_TMPDIR/outside" "$R/.orca/spikes"
+  echo keep >"$BATS_TEST_TMPDIR/outside/${D##*/}-S1/sentinel"
+  run orca objective spike-end "$D" S1 --abandon
+  [ "$status" -eq 0 ]
+  [ "$(frame_value ended)" = yes ]
+  [ "$(frame_value removed)" = no ]
+  has_line "REMOVE_FAILED:	$R/.orca/spikes/${D##*/}-S1"
+  [ "$(cat "$BATS_TEST_TMPDIR/outside/${D##*/}-S1/sentinel")" = keep ]
+  cd "$R/main"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  [ "$(cat "$BATS_TEST_TMPDIR/outside/${D##*/}-S1/sentinel")" = keep ]
+  # a plain directory that is no worktree is not deleted by hand either
+  new_objective beta
+  mkdir -p "$BATS_TEST_TMPDIR/outside/${D##*/}-S1"
+  echo keep >"$BATS_TEST_TMPDIR/outside/${D##*/}-S1/file"
+  rm "$R/.orca/spikes"
+  mv "$BATS_TEST_TMPDIR/outside" "$R/.orca/spikes"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  [ "$(cat "$R/.orca/spikes/${D##*/}-S1/file")" = keep ]
+}
+
+@test "archive's sweep never reads or writes through a symlinked spikes directory or a symlinked draft" {
+  new_objective beta
+  spike 20 'The other objective?'
+  local other="$D" osf="$SF"
+  cp "$osf" "$BATS_TEST_TMPDIR/other"
+  opened alpha
+  ln -s "$other/spikes" "$D/spikes"
+  cd "$R/main"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  cmp "$osf" "$BATS_TEST_TMPDIR/other"
+  [ -d "$R/.orca/spikes/${other##*/}-S1" ]
+
+  opened gamma
+  spike 20 'A linked draft?'
+  printf '## Secret\n\n- not the spike'"'"'s\n' >"$BATS_TEST_TMPDIR/elsewhere.md"
+  ln -s "$BATS_TEST_TMPDIR/elsewhere.md" "$SD"
+  cd "$R/main"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  grep -qx '\*\*State:\*\* abandoned' "$SF"
+  ! grep -q 'Secret' "$SF" || return 1
+  [ -f "$BATS_TEST_TMPDIR/elsewhere.md" ]
+  [ ! -e "$SW" ]
+}
+
+@test "archive of a landed objective, and one resumed after an interruption, sweep the spikes too" {
+  opened alpha
+  decision D1 decided 'Per key?'
+  phase P1 done 'Bucket'
+  commit_in "$W" work.txt
+  spike 20 'Still running when it landed?'
+  local sf="$SF" sw="$SW"
+  git -C "$R/main" merge -q --no-ff -m 'land alpha' feature/alpha
+  cd "$R/main"
+  run orca objective archive "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value state)" = landed ]
+  [ ! -e "$sw" ]
+  grep -qx '\*\*State:\*\* abandoned' "$sf"
+
+  opened beta
+  decision D1 decided 'Per key?'
+  phase P1 done 'Bucket'
+  commit_in "$W" done.txt
+  spike 20 'Running at the interruption?'
+  sf="$SF" sw="$SW"
+  local tip
+  tip="$(git -C "$W" rev-parse HEAD)"
+  # as an archive that wrote its decision and stopped
+  git -C "$R/main" update-ref refs/orca/archive/beta "$tip"
+  printf 'state=abandoned\ndate=d\ntip=%s\nnote=\n' "$tip" >"$D/archiving"
+  run orca objective archive "$D"
+  [ "$status" -eq 0 ]
+  [ ! -e "$sw" ]
+  grep -qx '\*\*State:\*\* abandoned' "$sf"
+  ! git -C "$R/main" worktree list | grep -q '/.orca/spikes/' || return 1
+}
+
+@test "spike-start: a spikes directory that cannot be listed, or an id's path already taken, is WRITE_ERROR — an ended spike's findings are never overwritten" {
+  new_objective alpha
+  spike 5 'First?'
+  findings yes 'kept'
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  cp "$SF" "$BATS_TEST_TMPDIR/s1"
+  chmod 300 "$D/spikes"
+  run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  chmod 755 "$D/spikes"
+  assert_fail_reason WRITE_ERROR
+  cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+  [ -z "$(ls "$R/.orca/spikes")" ]
+  chmod 300 "$R/.orca/spikes"
+  run bash -c "echo q | bash '$SCRIPTS/orca.sh' objective spike-start '$D' 10 -"
+  chmod 755 "$R/.orca/spikes"
+  assert_fail_reason WRITE_ERROR
+  [ ! -e "$D/spikes/S2.md" ]
+}
+
+@test "spike-start: a long lock-shaped failure of worktree add is retried once" {
+  new_objective alpha
+  local real bin="$BATS_TEST_TMPDIR/bin"
+  real="$(command -v git)"
+  mkdir "$bin"
+  cat >"$bin/git" <<EOF
+#!/bin/bash
+case " \$* " in
+  *" worktree add "*)
+    if [ ! -e "$BATS_TEST_TMPDIR/failed-once" ]; then
+      : >"$BATS_TEST_TMPDIR/failed-once"
+      echo "fatal: Unable to create '/x/index.lock': File exists. Another git process seems to be running"
+      head -c 200000 /dev/zero | tr '\0' 'x'
+      exit 128
+    fi ;;
+esac
+exec "$real" "\$@"
+EOF
+  chmod +x "$bin/git"
+  PATH="$bin:$PATH" spike 5 'Retried?'
+  [ -e "$BATS_TEST_TMPDIR/failed-once" ]
+  [ "$S" = S1 ]
+  [ -d "$SW" ]
+  [ -f "$SF" ]
+}
+
+@test "spike-end: a draft left beside an ended spike — an interrupted close, or one written after the archive — is removed, the file untouched" {
+  opened alpha
+  spike 20 'Closed, then interrupted?'
+  findings yes 'it does'
+  cp "$SD" "$BATS_TEST_TMPDIR/d1"
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  cp "$SF" "$BATS_TEST_TMPDIR/s1"
+  cp "$BATS_TEST_TMPDIR/d1" "$SD"
+  run orca objective spike-end "$D" S1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value ended)" = no ]
+  [ ! -e "$SD" ]
+  cmp "$SF" "$BATS_TEST_TMPDIR/s1"
+  # the archive abandons a running spike; its agent's draft arrives late
+  spike 20 'Late?'
+  cd "$R/main"
+  run orca objective archive "$D" --abandon
+  [ "$status" -eq 0 ]
+  cp "$SF" "$BATS_TEST_TMPDIR/s2"
+  findings yes 'too late'
+  run orca objective spike-end "$D" S2
+  [ "$status" -eq 0 ]
+  [ "$(frame_value ended)" = no ]
+  [ "$(frame_value state)" = abandoned ]
+  [ "$(frame_value verdict)" = - ]
+  [ ! -e "$SD" ]
+  cmp "$SF" "$BATS_TEST_TMPDIR/s2"
+}
+
+@test "triage status lists no line for a spike's scratch worktree" {
+  new_objective alpha
+  spike 20 'Seen by triage?'
+  run orca triage status "$R"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"/.orca/spikes/"* ]] || return 1
+  [[ "$output" != *"${D##*/}-S1"* ]] || return 1
 }
 
 # ---- archive and unarchive --------------------------------------------

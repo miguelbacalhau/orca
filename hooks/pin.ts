@@ -7,7 +7,8 @@
 //
 //   Worktree:              implement, fix, commit, review-*, and the
 //                          objective's implementer, verifier, planner,
-//                          provisioner, reviewers, and the address agent
+//                          provisioner, reviewers, the address agent,
+//                          and the spike agent
 //   Integration worktree:  merge, integrate, plan
 //   Review worktree:       spec-review-*
 //
@@ -15,7 +16,10 @@
 // skills compose them, and a rename would silently unpin (tests/work-loop.bats
 // greps the composers for them). The path on the line is data, not trust: it
 // is pinned only when it is absolute, has no `.`/`..` segment, its last
-// segment starts `orca-`, and the directory beside it holds `.orca`.
+// segment starts `orca-`, and the directory beside it holds `.orca`. The
+// spike agent's worktree has another shape, and only that agent's line may
+// take it: a scratch worktree at `<root>/.orca/spikes/<name>`, pinned when
+// `<root>/.orca/objectives` exists.
 //
 // How an agent is pinned depends on what starts it:
 //   - an Agent-tool spawn runs in the worktree: the spawn's `cwd` is rewritten;
@@ -23,7 +27,9 @@
 //     `next(e)` answers, and its Bash commands start with a `cd` into the
 //     worktree, its Glob and Grep search there by default;
 //   - either kind may not edit a file under the repository root that is
-//     outside its worktree and outside `.orca/`.
+//     outside its worktree and outside `.orca/` (the spike agent's root is
+//     the directory above `.orca`, so it edits its scratch worktree and
+//     `.orca/`, and nothing else there).
 //
 // A workflow agent restarted after a stall gets a new id that `agent.spawn`
 // never raises, so nothing names its worktree. One is recognized when a loop
@@ -54,10 +60,13 @@ export type PinRule = {
   label: string
   // Started by a workflow script's agent() (bound by id), not the Agent tool.
   workflow: boolean
+  // Where the worktree sits: `sibling`, `<root>/orca-<name>`; `spike`, a
+  // scratch worktree at `<root>/.orca/spikes/<name>`.
+  shape: 'sibling' | 'spike'
 }
 
-const workflowAgent = (label: string): PinRule => ({ label, workflow: true })
-const toolAgent = (label: string): PinRule => ({ label, workflow: false })
+const workflowAgent = (label: string): PinRule => ({ label, workflow: true, shape: 'sibling' })
+const toolAgent = (label: string): PinRule => ({ label, workflow: false, shape: 'sibling' })
 
 // Every agent type the hook pins. A type that is not here is never pinned:
 // orca:spec, orca:research, orca:council*, orca:audit, orca:doctor and
@@ -83,6 +92,7 @@ export const PINNED: Readonly<Record<string, PinRule>> = {
   'orca:phases-review-codex': toolAgent(WORKTREE),
   'orca:phases-review-claude': toolAgent(WORKTREE),
   'orca:address': toolAgent(WORKTREE),
+  'orca:spike': { label: WORKTREE, workflow: false, shape: 'spike' },
 }
 
 // What a blocked agent may not call: the tools that write, and the tool that
@@ -137,13 +147,39 @@ export function parentOf(path: string): string {
   return cut <= 0 ? '/' : path.slice(0, cut)
 }
 
-// The worktree a line's value names, checked: the shape above, and a `.orca`
-// in the directory that holds it. null when it fails either, and when the
-// lookup itself fails: the agent is then left unpinned, never unknown.
-async function checkedWorktree($: EngineInterface, value: string): Promise<string | null> {
-  const path = worktreePath(value)
-  if (path === null) return null
-  try { return (await $.fs.exists(`${parentOf(path)}/.orca`)) ? path : null }
+// The path a spike agent's line may pin, by shape alone: absolute, no empty,
+// `.` or `..` segment, and `<root>/.orca/spikes/<name>` with a root of at
+// least one segment. Returns it without a trailing slash, with that root, or
+// null.
+export function spikeWorktreePath(value: string): { path: string; root: string } | null {
+  const path = value.length > 1 ? value.replace(/\/+$/, '') : value
+  if (!path.startsWith('/')) return null
+  const segments = path.slice(1).split('/')
+  if (segments.some(s => s === '' || s === '.' || s === '..')) return null
+  if (segments.length < 4) return null
+  if (segments[segments.length - 3] !== '.orca' || segments[segments.length - 2] !== 'spikes') return null
+  return { path, root: `/${segments.slice(0, -3).join('/')}` }
+}
+
+export type CheckedWorktree = { worktree: string; root: string }
+
+// The worktree a line's value names, checked, with the repository root it
+// sits under: for `sibling` the shape above and a `.orca` in the directory
+// that holds it; for `spike` the scratch shape and an `.orca/objectives`
+// under its root. null when it fails either, and when the lookup itself
+// fails: the agent is then left unpinned, never unknown.
+async function checkedWorktree($: EngineInterface, value: string, shape: PinRule['shape']): Promise<CheckedWorktree | null> {
+  try {
+    if (shape === 'spike') {
+      const spike = spikeWorktreePath(value)
+      if (spike === null) return null
+      return (await $.fs.exists(`${spike.root}/.orca/objectives`)) ? { worktree: spike.path, root: spike.root } : null
+    }
+    const path = worktreePath(value)
+    if (path === null) return null
+    const root = parentOf(path)
+    return (await $.fs.exists(`${root}/.orca`)) ? { worktree: path, root } : null
+  }
   catch { return null }
 }
 
@@ -174,8 +210,9 @@ function isUnder(path: string, dir: string): boolean {
 // Why an agent bound to `worktree` may not edit `path`, or null when it may:
 // its own worktree, the repository's `.orca/`, and anything outside the
 // repository are allowed; everything else under the repository root is not.
-export function editDenial(worktree: string, path: string): string | null {
-  const root = parentOf(worktree)
+// The root is the directory that holds the worktree unless the pin names it
+// (a spike's scratch worktree sits under `.orca/`, three levels down).
+export function editDenial(worktree: string, path: string, root: string = parentOf(worktree)): string | null {
   const target = resolveIn(worktree, path)
   if (!isUnder(target, root)) return null
   if (isUnder(target, worktree) || isUnder(target, `${root}/.orca`)) return null
@@ -277,27 +314,28 @@ export const register: Register = on => {
     // refused here. A binding a reload lost is taken back from its cwd.
     if (e.resume) {
       if (!pins.has(e.resume.agentId) && e.cwd !== undefined) {
-        const worktree = await checkedWorktree($, e.cwd)
-        if (worktree !== null) await bind($, e.resume.agentId, { worktree, workflow: false })
+        const checked = await checkedWorktree($, e.cwd, rule.shape)
+        if (checked !== null) await bind($, e.resume.agentId, { worktree: checked.worktree, root: checked.root, workflow: false })
       }
       return next(e)
     }
 
     const value = worktreeLine(e.subagentType, e.prompt)
-    const worktree = value === null ? null : await checkedWorktree($, value)
-    if (value !== null && worktree === null) await noteUnusable($, e.subagentType, value)
+    const checked = value === null ? null : await checkedWorktree($, value, rule.shape)
+    const worktree = checked === null ? null : checked.worktree
+    if (value !== null && checked === null) await noteUnusable($, e.subagentType, value)
 
     if (e.workflow) {
       const started = await next(e)
       // Nothing may wait between the answer and the binding. An agent whose
       // line could not be used is recorded too, so it is not taken for a restart.
-      if (started.agentId !== undefined) await bind($, started.agentId, { worktree, workflow: true })
+      if (started.agentId !== undefined) await bind($, started.agentId, { worktree, ...(checked === null ? {} : { root: checked.root }), workflow: true })
       return started
     }
 
-    if (worktree === null) return next(e)
+    if (checked === null || worktree === null) return next(e)
     const started = await next({ ...e, cwd: worktree })
-    if (started.agentId !== undefined) await bind($, started.agentId, { worktree, workflow: false })
+    if (started.agentId !== undefined) await bind($, started.agentId, { worktree, root: checked.root, workflow: false })
     return started
   }).catch(async ($, e, next) => {
     // Whatever failed above, the spawn goes on. A workflow agent of a pinned
@@ -334,7 +372,7 @@ export const register: Register = on => {
     if (tool === 'Edit' || tool === 'Write' || tool === 'NotebookEdit') {
       const args = e as { file_path?: unknown; notebook_path?: unknown }
       const path = tool === 'NotebookEdit' ? args.notebook_path : args.file_path
-      const denial = typeof path === 'string' && path !== '' ? editDenial(worktree, path) : null
+      const denial = typeof path === 'string' && path !== '' ? editDenial(worktree, path, pin.root) : null
       return denial === null ? next(e) : { deny: denial }
     }
 

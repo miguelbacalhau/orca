@@ -21,6 +21,8 @@
 #   orca.sh objective verify-done <dir> pass|fail [<why>]
 #   orca.sh objective baseline <dir> add <description> <reason>
 #   orca.sh objective decision-add <dir> <file|->
+#   orca.sh objective spike-start <dir> <minutes> <question-file|->
+#   orca.sh objective spike-end <dir> <S> [--abandon]
 #   orca.sh objective archive <dir> [--abandon] [--note <text>]
 #   orca.sh objective unarchive <dir>
 #
@@ -49,6 +51,19 @@
 #   decisions.md   entries `## D<n> — <question>` with a `**State:**`
 #                  line (open | decided | deferred) and `**Source:**`,
 #                  `**Options:**`, `**Decision:**`, `**Why:**`
+#                  (`**Evidence:**` and `**Extends:**` lines are the
+#                  discussion's, never read here)
+#   spikes/S<n>.md   one per spike: `# S<n> — <the question's first
+#                  line>`, then `**State:**` (running | done |
+#                  abandoned), `**Commit:**`, `**Timebox:**`,
+#                  `**Started:**`, and once ended `**Ended:**`, for a
+#                  done one `**Verdict:**` (yes | no | partial |
+#                  inconclusive) and `**Answer:**`; then `## Question`
+#                  and the findings' `## ` sections — written by
+#                  spike-start and spike-end only
+#   spikes/S<n>.draft.md   the spike agent's findings until spike-end
+#                  folds them in: a `**Verdict:**` line, an `**Answer:**`
+#                  line, then `## ` sections
 #   phases.md      entries `## P<n> — <title>` with a `**State:**` line
 #                  (pending | active | done | blocked) and `**Source:**`,
 #                  `**Decisions:**`, `**Spec:**`, `**Goal:**`,
@@ -234,7 +249,8 @@
 #   latest done ones, at most 13 in file order, the rest counted by
 #   state), the active phase's last action, the final verification on
 #   record (or none), the baseline (`none`, or `<n> known red at base —
-#   B1, B2`), open follow-ups by count, and the last report
+#   B1, B2`), the spikes (`none`, the count, or `3 (running: S3)`),
+#   open follow-ups by count, and the last report
 #   entry's heading. Titles are
 #   truncated to 60 bytes; nothing is quoted from a body.
 #
@@ -435,6 +451,69 @@
 #   editing an existing entry stays an in-place edit. Frame: rc, id,
 #   wrote (decisions.md).
 #
+# ---- spike subcommands ----------------------------------------------------
+#
+# A spike is a question and a timebox, worked in a scratch worktree that
+# is thrown away: <repo-root>/.orca/spikes/<objective dir name>-S<n>,
+# detached, never on the objective's branch. That path is always built
+# from the objective's directory and the id, never read from a file.
+#
+# spike-start — opens spike S<n> and its scratch worktree. <minutes> is
+#   the timebox, an integer from 1 to 120 (BAD_ARGS) — recorded, never
+#   enforced; the question is the file's text (`-`: stdin; a missing
+#   file is NO_FILE; a relative path is the caller's, read from the
+#   directory the verb was run in), leading and trailing blank lines
+#   dropped, empty is BAD_ARGS. Refused on an archived objective (ARCHIVED) and on one
+#   without its header (BAD_DIR); open decisions, an active or blocked
+#   phase, and the owner are no gate — a spike never touches the
+#   branch. <n> is one past the highest S<n> among spikes/S*.md,
+#   spikes/S*.draft.md, and the scratch worktrees of this objective, so
+#   an id is never given twice (none past S999999, a spikes/ or
+#   .orca/spikes/ that cannot be listed, or a file or directory already
+#   at the new id's paths: WRITE_ERROR, nothing written). The
+#   worktree is added detached at the
+#   objective's branch tip, or at its base commit when the branch is
+#   gone (one retry on a lock-shaped failure, then WORKTREE_FAILED with
+#   nothing written and whatever checkout the failed add left removed;
+#   spikes/, .orca/, or .orca/spikes/ as a symlink is WRITE_ERROR); uncommitted work in the objective's own worktree is
+#   not in it. Then spikes/S<n>.md is written: the header (`State:
+#   running`, the commit, `<minutes>m`, the start in UTC) and
+#   `## Question`; its heading's title is the question's first line, at
+#   most 100 bytes. Runs under the claim lock (CLAIM_BUSY). Frame: rc, id
+#   (S<n>), spike (spikes/S<n>.md), draft (spikes/S<n>.draft.md, for the
+#   agent to write), worktree, commit, minutes.
+#
+# spike-end — closes spike <S> (NO_SPIKE when spikes/<S>.md is missing,
+#   not a regular file in a real spikes/ directory, or without a State;
+#   BAD_ARGS for an id that is not S<n>) and removes its scratch
+#   worktree; runs on an archived objective too, since it only cleans.
+#   Runs under the claim lock from its first read to its last removal
+#   (CLAIM_BUSY): of two ends, or an end and an archive, the second sees
+#   what the first wrote. Without --abandon the draft must be a regular
+#   file (NO_FINDINGS) whose first `**Verdict:**` line reads yes, no,
+#   partial, or inconclusive and whose first `**Answer:**` line has text
+#   — spaces and tabs around a value do not count, and a later line
+#   never stands in for an empty first one (BAD_FINDINGS); the findings
+#   are judged before anything is touched, so on either failure nothing
+#   changes, the worktree included. Then spikes/<S>.md is rewritten: `State` done (abandoned
+#   with --abandon), `**Ended:**`, for a done one `**Verdict:**` and
+#   `**Answer:**` after the header lines, `## Question` kept, then the
+#   draft from its first `## ` heading on (with --abandon whatever draft
+#   there is, or nothing) — rendered whole beside the file and renamed
+#   over it, WRITE_ERROR with nothing changed when that fails; the draft
+#   is removed. The scratch worktree goes with `git worktree remove
+#   --force` — a dirty one too — and by nothing else: only a real
+#   directory whose resolved path is still
+#   <repo-root>/.orca/spikes/<name>, no symlink on the way, is handed to
+#   git, and nothing is deleted by hand. One that stays is a
+#   `REMOVE_FAILED:<TAB><path>` line and removed=no. A spike already
+#   done or abandoned is not rewritten: a draft still beside it is
+#   removed unread, its worktree is swept the same way, and the frame
+#   says ended=no, with the verdict its header
+#   carries (`-` for an abandoned one). Frame: rc, id, ended (yes
+#   | no), state (done | abandoned), verdict (or `-`), removed (yes | no
+#   | absent — there was none), spike.
+#
 # ---- archive subcommands --------------------------------------------------
 #
 # archive — retires the objective, landed or not; the directory stays.
@@ -461,7 +540,12 @@
 #     state=landed|abandoned  date=<iso>  tip=<sha|->  note=<text, one line>
 #   then the worktree is removed (never --force: git re-checks it), the
 #   branch deleted, the owner file removed, and `archiving` becomes
-#   `archived`. An interruption anywhere after `archiving` is written
+#   `archived`. Once the worktree is gone the objective's spikes are
+#   swept: every spikes/S<n>.md still `running` becomes `abandoned` with
+#   its `**Ended:**`, and every scratch worktree of the objective is
+#   removed as spike-end removes one — a symlinked spikes/ or draft is
+#   left alone, and a failure there never fails the archive. An
+#   interruption anywhere after `archiving` is written
 #   leaves it in place: open and every phase subcommand refuse it
 #   (ARCHIVED), list counts it archived, and re-running archive finishes
 #   from it without judging the gate again — a dirty worktree salvaged
@@ -495,6 +579,7 @@
 #              BAD_ROUNDS BAD_JSON
 #              NOT_LANDED WORKTREE_IN_USE WORKTREE_MISMATCH BRANCH_FOREIGN
 #              NO_ARCHIVE BAD_ENTRY BAD_COMMIT SPEC_INTERRUPTED
+#              NO_SPIKE NO_FINDINGS BAD_FINDINGS WORKTREE_FAILED
 #              WRITE_ERROR GIT_ERROR, and worktree-item's own
 #
 # Sourced by orca.sh with the verb arguments in place; lib.sh is already
@@ -510,7 +595,7 @@ obj_spec_skeleton='# Spec
 
 ## Design
 '
-objective_usage="usage: orca.sh objective new <repo> <slug> <base-ref> [--idea <file>|-] | open <dir> | release <repo> [--session <id>] | current <repo> | idle <dir> | list <repo> [--all] | digest <dir> | plan-accept <dir> [--check] | phase-add <dir> <block-file> | phase-start <dir> <P> | phase-done <dir> <P> <sha> | phase-block <dir> <P> <D> | verify-done <dir> pass|fail [<why>] | baseline <dir> add <description> <reason> | decision-add <dir> <file|-> | archive <dir> [--abandon] [--note <text>] | unarchive <dir>"
+objective_usage="usage: orca.sh objective new <repo> <slug> <base-ref> [--idea <file>|-] | open <dir> | release <repo> [--session <id>] | current <repo> | idle <dir> | list <repo> [--all] | digest <dir> | plan-accept <dir> [--check] | phase-add <dir> <block-file> | phase-start <dir> <P> | phase-done <dir> <P> <sha> | phase-block <dir> <P> <D> | verify-done <dir> pass|fail [<why>] | baseline <dir> add <description> <reason> | decision-add <dir> <file|-> | spike-start <dir> <minutes> <question-file|-> | spike-end <dir> <S> [--abandon] | archive <dir> [--abandon] [--note <text>] | unarchive <dir>"
 obj_tab='	'
 
 # ---- repository and directory resolution ----------------------------------
@@ -1454,6 +1539,7 @@ obj_digest() { # <dir>
   [ -n "$obj_active_id" ] && obj_action_line "$obj_dir" "$obj_active_id"
   printf 'Final verification: %s\n' "$(obj_trunc "${obj_verification:-none}" 100)"
   printf 'Baseline: %s\n' "$(obj_trunc "$(obj_baseline_line)" 100)"
+  printf 'Spikes: %s\n' "$(obj_trunc "$(obj_spikes_line)" 100)"
   printf 'Follow-ups: %s open\n' "$obj_followups_open"
   printf 'Last report entry: %s\n' "$(obj_trunc "${last:-none}" 80)"
 }
@@ -2568,6 +2654,316 @@ obj_decision_add() { # <dir> <file|->
 
 # ---- archive and unarchive ------------------------------------------------
 
+# ---- spikes ---------------------------------------------------------------
+
+# obj_spike_path <S> — the spike's scratch worktree. The only source of
+# that path: it is built from the objective's directory, never read.
+obj_spike_path() {
+  printf '%s' "$repo_root/.orca/spikes/${obj_dir##*/}-$1"
+}
+
+# obj_spikes_dir_ok — exit 0 iff the objective's spikes/ is a real
+# directory. A symlinked one is never read or written through.
+obj_spikes_dir_ok() {
+  [ -d "$obj_dir/spikes" ] && [ ! -L "$obj_dir/spikes" ]
+}
+
+# obj_spike_ids — the ids this objective's spikes have taken, one per
+# line: from spikes/S<n>.md, spikes/S<n>.draft.md, and its scratch
+# worktrees.
+obj_spike_ids() {
+  local f name
+  for f in "$obj_dir"/spikes/S*.md "$repo_root/.orca/spikes/${obj_dir##*/}"-S*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    name="${f##*/}"
+    name="${name#"${obj_dir##*/}-"}"
+    name="${name%.md}"; name="${name%.draft}"
+    [[ $name =~ ^S[1-9][0-9]{0,5}$ ]] && printf '%s\n' "$name"
+  done
+  return 0
+}
+
+# obj_spike_files — the objective's spikes/S<n>.md files, by id: regular
+# files in a real spikes/ directory only.
+obj_spike_files() {
+  local f name
+  obj_spikes_dir_ok || return 0
+  for f in "$obj_dir"/spikes/S*.md; do
+    name="${f##*/}"; name="${name%.md}"
+    [ -f "$f" ] && [ ! -L "$f" ] && [[ $name =~ ^S[1-9][0-9]{0,5}$ ]] && printf '%s\t%s\n' "${name#S}" "$f"
+  done | sort -n | cut -f2
+}
+
+# obj_spike_field <file> <key> [head] — the value of the file's first
+# line opening `**<key>:**`, spaces, tabs, and a carriage return trimmed
+# from both ends, nothing else changed; empty when that first line has
+# no value. With `head`, only the header is read: the lines after the
+# title up to the first that is not a `**Key:**` line — never the
+# question or the findings below.
+obj_spike_field() {
+  [ -f "$1" ] || return 0
+  LC_ALL=C awk -v key="**$2:**" -v head="${3:-}" '
+    head != "" && NR > 1 && !/^\*\*[A-Za-z ]+:\*\*/ { exit }
+    index($0, key) == 1 {
+      v = substr($0, length(key) + 1)
+      sub(/^[ \t\r]+/, "", v); sub(/[ \t\r]+$/, "", v)
+      print v
+      exit
+    }' "$1"
+}
+
+# obj_spikes_line — the digest's spikes: `none`, the count, or the count
+# and the ids still running.
+obj_spikes_line() {
+  local f n=0 running=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    n=$((n + 1))
+    if [ "$(obj_spike_field "$f" State head)" = running ]; then
+      f="${f##*/}"
+      running="$running${running:+, }${f%.md}"
+    fi
+  done <<EOF
+$(obj_spike_files)
+EOF
+  if [ "$n" -eq 0 ]; then
+    printf 'none'
+  elif [ -n "$running" ]; then
+    printf '%s (running: %s)' "$n" "$running"
+  else
+    printf '%s' "$n"
+  fi
+}
+
+# obj_spike_remove <S> — removes the spike's scratch worktree, and only
+# ever through `git worktree remove`: on a real directory whose resolved
+# path is still <repo-root>/.orca/spikes/<name> — no symlink anywhere on
+# the way — and nothing is deleted by hand but an empty directory a
+# failed `worktree add` left. Sets obj_spike_removed to yes | no |
+# absent, and prints a REMOVE_FAILED line when the path stays. Never
+# fails.
+obj_spike_remove() {
+  local wt
+  obj_spike_removed=absent
+  [[ $1 =~ ^S[1-9][0-9]{0,5}$ ]] || return 0
+  wt="$(obj_spike_path "$1")"
+  [ -e "$wt" ] || [ -L "$wt" ] || return 0
+  if [ ! -L "$wt" ] && [ -d "$wt" ] \
+    && [ "$(canonicalize "$wt")" = "$(canonicalize "$repo_root")/.orca/spikes/${wt##*/}" ]; then
+    git --git-dir="$common_dir" worktree remove --force "$wt" >/dev/null 2>&1 || true
+    if [ -d "$wt" ] && [ ! -L "$wt" ]; then
+      rmdir "$wt" 2>/dev/null && git --git-dir="$common_dir" worktree prune >/dev/null 2>&1
+    fi
+  fi
+  if [ -e "$wt" ] || [ -L "$wt" ]; then
+    obj_spike_removed=no
+    printf 'REMOVE_FAILED:\t%s\n' "$wt"
+  else
+    obj_spike_removed=yes
+  fi
+}
+
+# obj_spike_close <file> <state> <verdict> <answer> <draft> — ends the
+# spike file in place: its State line set, `**Ended:**` (and for a done
+# one Verdict and Answer) after the header lines, the rest kept, then
+# <draft> (empty for none) from its first `## ` heading on. The whole
+# file is rendered beside it first and renamed over it only when every
+# read succeeded and the result carries the new state; otherwise exit 1
+# and <file> is untouched. The caller holds the claim lock.
+obj_spike_close() {
+  local file="$1" state="$2" draft="$5" tmp
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 1
+  tmp="$(mktemp "${file%/*}/.obj.XXXXXX" 2>/dev/null)" || return 1
+  if OBJ_STATE="$state" OBJ_VERDICT="$3" OBJ_ANSWER="$4" OBJ_ENDED="$(date -u '+%Y-%m-%dT%H:%M:%SZ')" LC_ALL=C awk '
+      function tail_lines() {
+        print "**Ended:** " ENVIRON["OBJ_ENDED"]
+        if (ENVIRON["OBJ_STATE"] == "done") {
+          print "**Verdict:** " ENVIRON["OBJ_VERDICT"]
+          print "**Answer:** " ENVIRON["OBJ_ANSWER"]
+        }
+      }
+      NR == 1 { print; next }
+      !past && /^\*\*State:\*\*/ { print "**State:** " ENVIRON["OBJ_STATE"]; next }
+      !past && /^\*\*(Ended|Verdict|Answer):\*\*/ { next }
+      !past && /^\*\*[A-Za-z ]+:\*\*/ { print; next }
+      !past { tail_lines(); past = 1 }
+      { buf[++n] = $0; if ($0 ~ /[^ \t\r]/) last = n }
+      END {
+        if (!past) tail_lines()
+        for (i = 1; i <= last; i++) print buf[i]
+      }' "$file" >"$tmp" 2>/dev/null \
+    && { [ -z "$draft" ] || LC_ALL=C awk '
+      /^## / { inside = 1 }
+      inside { buf[++n] = $0; if ($0 ~ /[^ \t\r]/) last = n }
+      END { if (last) print ""; for (i = 1; i <= last; i++) print buf[i] }' "$draft" >>"$tmp" 2>/dev/null; } \
+    && [ "$(obj_spike_field "$tmp" State head)" = "$state" ] \
+    && mv -f "$tmp" "$file" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null
+  return 1
+}
+
+# obj_spike_sweep — archive's cleanup, under the claim lock archive
+# holds: every spike still running is abandoned, and every scratch
+# worktree of the objective removed. A spike file or draft that is not a
+# regular file in a real spikes/ directory is left alone. Nothing here
+# fails the archive.
+obj_spike_sweep() {
+  local f id draft
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [ "$(obj_spike_field "$f" State head)" = running ] || continue
+    id="${f##*/}"; id="${id%.md}"
+    draft="$obj_dir/spikes/$id.draft.md"
+    [ -f "$draft" ] && [ ! -L "$draft" ] || draft=""
+    if obj_spike_close "$f" abandoned "" "" "$draft" && [ -n "$draft" ]; then
+      rm -f "$draft" 2>/dev/null
+    fi
+  done <<EOF
+$(obj_spike_files)
+EOF
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    obj_spike_remove "$id" >/dev/null 2>&1
+  done <<EOF
+$(obj_spike_ids | sort -u)
+EOF
+  return 0
+}
+
+obj_spike_start() { # <dir> <minutes> <question-file|->
+  local minutes="$2" src="$3" question title n id wt commit file out lower
+  # A relative question file is the caller's, read from where they stand.
+  case "$src" in - | /*) ;; *) src="$PWD/$src" ;; esac
+  obj_require_dir "$1"
+  obj_require_live
+  obj_load "$obj_dir"
+  obj_require_header
+  [[ $minutes =~ ^[1-9][0-9]{0,2}$ ]] && [ "$minutes" -le 120 ] \
+    || fail BAD_ARGS "'$minutes' is not a timebox in minutes, an integer from 1 to 120"
+  if [ "$src" = - ]; then
+    question="$(cat)" || fail BAD_ARGS "could not read the question from stdin"
+  else
+    [ -f "$src" ] || fail NO_FILE "$src is missing or not a regular file"
+    question="$(cat -- "$src" 2>/dev/null)" || fail NO_FILE "could not read $src"
+  fi
+  question="$(printf '%s\n' "$question" | LC_ALL=C awk '
+    { sub(/\r$/, "") }
+    !n && !/[^ \t]/ { next }
+    { buf[++n] = $0; if ($0 ~ /[^ \t]/) last = n }
+    END { for (i = 1; i <= last; i++) print buf[i] }')"
+  [ -n "$question" ] || fail BAD_ARGS "the question is empty"
+  commit="$(git --git-dir="$common_dir" rev-parse -q --verify "refs/heads/$obj_branch^{commit}" 2>/dev/null)" \
+    || commit="$obj_base_commit"
+
+  # The id is taken and the files written under the lock: of two starts
+  # at once, each gets its own.
+  obj_lock
+  obj_require_live
+  if [ -L "$repo_root/.orca" ] || [ -L "$obj_dir/spikes" ] || [ -L "$repo_root/.orca/spikes" ] \
+    || { [ -e "$obj_dir/spikes" ] && [ ! -d "$obj_dir/spikes" ]; } \
+    || { [ -e "$repo_root/.orca/spikes" ] && [ ! -d "$repo_root/.orca/spikes" ]; }; then
+    fail WRITE_ERROR "$obj_dir/spikes or $repo_root/.orca/spikes is a symlink or not a directory — nothing written"
+  fi
+  # A directory that cannot be listed would hide the ids already taken.
+  for out in "$obj_dir/spikes" "$repo_root/.orca/spikes"; do
+    [ ! -e "$out" ] || { [ -r "$out" ] && [ -w "$out" ] && [ -x "$out" ] && ls "$out" >/dev/null 2>&1; } \
+      || fail WRITE_ERROR "$out cannot be listed or written — nothing written"
+  done
+  n="$(obj_spike_ids | LC_ALL=C awk '{ v = substr($0, 2) + 0; if (v > max) max = v } END { print max + 1 }')"
+  [ "$n" -le 999999 ] || fail WRITE_ERROR "$obj_dir has no spike id left past S999999 — nothing written"
+  id="S$n"
+  wt="$(obj_spike_path "$id")"
+  file="$obj_dir/spikes/$id.md"
+  for out in "$file" "$obj_dir/spikes/$id.draft.md" "$wt"; do
+    [ ! -e "$out" ] && [ ! -L "$out" ] || fail WRITE_ERROR "$out is already there — nothing written"
+  done
+  mkdir -p "$obj_dir/spikes" "$repo_root/.orca/spikes" 2>/dev/null \
+    || fail WRITE_ERROR "could not create $obj_dir/spikes or $repo_root/.orca/spikes"
+  # A failed add can still leave the checkout behind (a failing
+  # post-checkout hook does): whatever it left is removed before the one
+  # lock retry and before the failure.
+  if ! out="$(git --git-dir="$common_dir" worktree add --detach "$wt" "$commit" 2>&1)"; then
+    obj_spike_remove "$id" >/dev/null 2>&1
+    # Matched in the shell, not through a pipe: grep leaving early on a
+    # long diagnostic would fail the pipeline and skip the retry.
+    lower="$(printf '%s' "$out" | tr '[:upper:]' '[:lower:]')"
+    if [ "$obj_spike_removed" != no ] && [[ $lower == *.lock* || $lower == *"another git process"* ]]; then
+      sleep 1
+      out="$(git --git-dir="$common_dir" worktree add --detach "$wt" "$commit" 2>&1)" || wt=""
+    else
+      wt=""
+    fi
+    if [ -z "$wt" ]; then
+      obj_spike_remove "$id" >/dev/null 2>&1
+      wt="$(obj_spike_path "$id")"
+      [ "$obj_spike_removed" != no ] || out="$out — $wt was left behind; remove it with git worktree remove --force"
+      fail WORKTREE_FAILED "could not add the scratch worktree: $(printf '%s' "$out" | tr '\n' ' ' | tail -c 400)"
+    fi
+  fi
+  # 98: the truncation keeps n - 1 bytes and adds a three-byte ellipsis,
+  # so the title stays within 100.
+  title="$(obj_trunc "$(printf '%s\n' "$question" | sed -n 1p | tr '\t' ' ')" 98)"
+  # shellcheck disable=SC2016  # the backticks are markdown, not expansions
+  if ! printf '# %s — %s\n**State:** running\n**Commit:** `%s`\n**Timebox:** %sm\n**Started:** %s\n\n## Question\n\n%s\n' \
+    "$id" "$title" "$commit" "$minutes" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$question" | obj_write "$file"; then
+    obj_spike_remove "$id" >/dev/null 2>&1
+    exit 1
+  fi
+  obj_unlock
+  emit_frame rc=0 "id=$id" "spike=$file" "draft=$obj_dir/spikes/$id.draft.md" "worktree=$wt" "commit=$commit" "minutes=$minutes"
+}
+
+obj_spike_end() { # <dir> <S> [--abandon]
+  local id="$2" abandon=0 file draft state verdict="-" answer=""
+  [ $# -eq 3 ] && abandon=1
+  obj_require_dir "$1"
+  [[ $id =~ ^S[1-9][0-9]{0,5}$ ]] || fail BAD_ARGS "'$id' is not a spike id (S<n>)"
+  file="$obj_dir/spikes/$id.md"
+  draft="$obj_dir/spikes/$id.draft.md"
+  # Under the lock from the first read to the last removal: of two ends,
+  # or an end and an archive, the second sees what the first wrote.
+  obj_lock
+  obj_spikes_dir_ok && [ -f "$file" ] && [ ! -L "$file" ] || fail NO_SPIKE "$file is missing or not a regular file"
+  state="$(obj_spike_field "$file" State head)"
+  case "$state" in
+    'done' | abandoned)
+      [ "$state" = abandoned ] || verdict="$(obj_spike_field "$file" Verdict head)"
+      # A draft still here was folded in by an end that stopped short, or
+      # arrived after the spike was closed: either way it is no longer
+      # anyone's, and the closed file is never rewritten.
+      [ ! -f "$draft" ] || [ -L "$draft" ] || rm -f "$draft" 2>/dev/null || true
+      obj_spike_remove "$id"
+      emit_frame rc=0 "id=$id" ended=no "state=$state" "verdict=${verdict:--}" "removed=$obj_spike_removed" "spike=$file"
+      return ;;
+    running) ;;
+    *) fail NO_SPIKE "$file has no **State:** line reading running, done, or abandoned — nothing changed" ;;
+  esac
+  # The findings are judged before anything is touched: a bad draft
+  # leaves the spike running, its draft and its worktree in place.
+  if [ "$abandon" -eq 0 ]; then
+    [ -f "$draft" ] && [ ! -L "$draft" ] && [ -r "$draft" ] \
+      || fail NO_FINDINGS "$draft is missing — the spike left no findings; end it with --abandon, or have them written first"
+    verdict="$(obj_spike_field "$draft" Verdict)"
+    answer="$(obj_spike_field "$draft" Answer)"
+    case "$verdict" in
+      yes | no | partial | inconclusive) ;;
+      *) fail BAD_FINDINGS "$draft's first **Verdict:** line does not read yes, no, partial, or inconclusive — nothing changed" ;;
+    esac
+    [ -n "$answer" ] || fail BAD_FINDINGS "$draft's first **Answer:** line has no text — nothing changed"
+    state='done'
+  else
+    state=abandoned
+    [ -f "$draft" ] && [ ! -L "$draft" ] || draft=""
+  fi
+  obj_spike_close "$file" "$state" "$verdict" "$answer" "$draft" \
+    || fail WRITE_ERROR "could not rewrite $file — nothing changed"
+  [ -z "$draft" ] || rm -f "$draft" 2>/dev/null || fail WRITE_ERROR "wrote $file but could not remove $draft"
+  obj_spike_remove "$id"
+  emit_frame rc=0 "id=$id" ended=yes "state=$state" "verdict=$verdict" "removed=$obj_spike_removed" "spike=$file"
+}
+
 obj_archive_ref() { # the hidden ref an archived objective's tip is kept under
   printf 'refs/orca/archive/%s' "$(obj_slug_of "$obj_dir")"
 }
@@ -2762,6 +3158,7 @@ obj_finish_archive() {
       || fail GIT_ERROR "could not remove $obj_worktree: $(printf '%s' "$out" | tr '\n' ' ' | tail -c 300) — re-run to finish"
     worktree_out=removed
   fi
+  obj_spike_sweep
   git --git-dir="$common_dir" worktree prune 2>/dev/null
   if git --git-dir="$common_dir" rev-parse -q --verify "refs/heads/$obj_branch" >/dev/null 2>&1; then
     out="$(git --git-dir="$common_dir" branch -D "$obj_branch" 2>&1)" \
@@ -2859,6 +3256,12 @@ case "$objective_cmd" in
   decision-add)
     [ $# -eq 2 ] || fail BAD_ARGS "$objective_usage"
     obj_decision_add "$@" ;;
+  spike-start)
+    [ $# -eq 3 ] || fail BAD_ARGS "$objective_usage"
+    obj_spike_start "$@" ;;
+  spike-end)
+    [ $# -eq 2 ] || { [ $# -eq 3 ] && [ "$3" = --abandon ]; } || fail BAD_ARGS "$objective_usage"
+    obj_spike_end "$@" ;;
   archive)
     [ $# -ge 1 ] || fail BAD_ARGS "$objective_usage"
     obj_archive "$@" ;;

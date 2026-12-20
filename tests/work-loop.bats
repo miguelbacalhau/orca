@@ -535,7 +535,7 @@ MERGED_ITEM="$BUILT,$MP_FRAME,$MERGED,$MF_FRAME"
   # The skills' fixed task-message blocks open with the line (indented when
   # the block sits inside a list item).
   local f
-  for f in skills/new/provision.md skills/review/SKILL.md; do
+  for f in skills/new/provision.md skills/review/SKILL.md skills/spike/SKILL.md; do
     grep -qE '^ *Worktree: <worktree>$' "$ORCA_ROOT/$f"
   done
   [ "$(grep -cE '^ *Worktree: <worktree>$' "$ORCA_ROOT/skills/new/loop.md")" = 3 ]

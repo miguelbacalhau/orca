@@ -17,7 +17,7 @@ The files hold intent and design at decision grade. A design point belongs in `s
 - `## Outcome` — what exists when this is done that does not exist now. **The first line is a one-sentence outcome** (it is the line of `spec.md` that `/orca:open`'s digest shows); one or two paragraphs may follow.
 - `## Non-goals` — bullets of explicitly excluded scope, each with its why where one was discussed.
 - `## Constraints` — bullets: code it must integrate with, compatibility or performance expectations, bounds on scope — each with its why.
-- `## Design` — the design points, one `### <point title>` each, the point under it at decision grade, with `(D4)` where a decision settled it.
+- `## Design` — the design points, one `### <point title>` each, the point under it at decision grade, with `(D4)` or `(S2)` where a decision or a spike settled it.
 
 The four `## ` headings are fixed, in that order; design points are `### ` headings under `## Design` and nowhere else. A point's title is its id — the phases cite it as `Design › <title>` — so it is short, unique in the file, and without `;`, ` › `, or ` > `. Renaming a point a pending phase cites means a replan. The spec is current truth only: no history, no "previously", no TBD — a point not yet settled is an `open` decision, not a spec line, and the why is in `decisions.md`. Fenced code blocks (a data shape, a CLI example) are fine; a heading inside a fence is not a heading.
 
@@ -32,6 +32,7 @@ Rewrite a section in place whenever the discussion changes it; the file is small
 **Options:** <A> · <B>
 **Decision:** <the chosen option>
 **Why:** <the reason>
+**Evidence:** S2, S3
 **Extends:** <what this adds beyond the idea, one line>
 ```
 
@@ -39,6 +40,7 @@ Rewrite a section in place whenever the discussion changes it; the file is small
 - **State.** `open` — raised, not settled; planning cannot start while one remains. `decided` — settled; `**Decision:**` and `**Why:**` are filled. `deferred` — the user chose to leave it out of this pass: `**Why:**` says why, and the planner plans nothing that depends on it. A decision a blocked phase waits on is never deferred: while a phase is blocked no phase runs, so deferring it stops the objective. Settle it — dropping or undoing that phase's work is a decision too. `**Decision:**` is written only on a decided entry.
 - **Source** is `discussion` for anything raised here. A decision that takes up a follow-up from the report cites it instead — `**Source:** F4` — and that is what marks the follow-up taken; never edit the report's list.
 - **Options** are the real shapes the question had, on one line, separated by ` · `.
+- **Evidence** is optional, after `**Why:**`: the spikes (`<dir>/spikes/S<n>.md`) whose findings the decision rests on. Add it when a spike settled or informed the question; the verbs do not read it.
 - **Extends** goes only on a decided entry whose decision takes on work the idea does not ask for (Scope, below), naming that work. A decision that keeps the scope, narrows it, or splits work out gets no `**Extends:**` line.
 - **One line per key**, nothing else between them but the entry's own lines: the verbs read only headings and `**Key:**` lines, and only each key's first line.
 

@@ -10,11 +10,12 @@ import type { AgentSpawnInput, On } from 'claude-code'
 
 import {
   BLOCKED_TOOLS, CD_FAILED_EXIT, editDenial, forgetPins, INTEGRATION_WORKTREE, normalizePath, PINNED, pinnedCommand,
-  resolveIn, REVIEW_WORKTREE, shellNote, shellQuote, UNBOUND_DENIAL, WORKTREE, worktreeLine, worktreePath,
+  resolveIn, REVIEW_WORKTREE, shellNote, shellQuote, spikeWorktreePath, UNBOUND_DENIAL, WORKTREE, worktreeLine, worktreePath,
 } from '../hooks/pin'
 
 const ROOT = '/repo'
 const WT = '/repo/orca-feat'
+const SPIKE = '/repo/.orca/spikes/20260101-000000-feat-S2'
 
 // ---------- the line ----------
 
@@ -71,8 +72,11 @@ describe('worktreeLine', () => {
     expect(by(REVIEW_WORKTREE, true)).toEqual(['orca:spec-review-claude', 'orca:spec-review-codex'])
     expect(by(WORKTREE, false)).toEqual(['orca:address', 'orca:objective-implement', 'orca:objective-review-claude',
       'orca:objective-review-codex', 'orca:objective-verify', 'orca:phases', 'orca:phases-review-claude',
-      'orca:phases-review-codex', 'orca:provision'])
-    expect(Object.keys(PINNED).length).toBe(19)
+      'orca:phases-review-codex', 'orca:provision', 'orca:spike'])
+    expect(Object.keys(PINNED).length).toBe(20)
+    // Only the spike agent's worktree has the scratch shape.
+    expect(Object.keys(PINNED).filter(t => PINNED[t]?.shape === 'spike')).toEqual(['orca:spike'])
+    expect(Object.keys(PINNED).filter(t => PINNED[t]?.shape !== 'spike' && PINNED[t]?.shape !== 'sibling')).toEqual([])
     // The labels are frozen: the composers spell them (tests/work-loop.bats greps for them).
     expect([WORKTREE, INTEGRATION_WORKTREE, REVIEW_WORKTREE]).toEqual(['Worktree', 'Integration worktree', 'Review worktree'])
   })
@@ -97,6 +101,21 @@ describe('worktreePath', () => {
     expect(worktreePath('/orca-feat')).toBe(null)
     expect(worktreePath('')).toBe(null)
     expect(worktreePath('/')).toBe(null)
+  })
+})
+
+describe('spikeWorktreePath', () => {
+  test('a scratch worktree under <root>/.orca/spikes passes, with its root, a trailing slash dropped', () => {
+    expect(spikeWorktreePath(SPIKE)).toEqual({ path: SPIKE, root: '/repo' })
+    expect(spikeWorktreePath(`${SPIKE}/`)).toEqual({ path: SPIKE, root: '/repo' })
+    expect(spikeWorktreePath('/a/b c/.orca/spikes/x-S1')).toEqual({ path: '/a/b c/.orca/spikes/x-S1', root: '/a/b c' })
+  })
+
+  test('another shape fails: relative, dot segments, too short, another parent, deeper or shallower', () => {
+    for (const value of ['.orca/spikes/x-S1', '/repo/./.orca/spikes/x-S1', '/repo/.orca/spikes/../spikes/x-S1',
+      '/repo//.orca/spikes/x-S1', '/.orca/spikes/x-S1', '/repo/.orca/spikes', '/repo/.orca/spikes/x-S1/src',
+      '/repo/.orca/doctor/verify-1', '/repo/orca/spikes/x-S1', '/repo/.orca/objectives/o', WT, '/repo/main', '', '/'])
+      expect(spikeWorktreePath(value)).toBe(null)
   })
 })
 
@@ -125,6 +144,16 @@ describe('paths and commands', () => {
       expect(editDenial(WT, path)).toBe(null)
     expect(editDenial(WT, '/repo/main/a.ts')).toContain('/repo/main/a.ts')
   })
+
+  test('with a spike\'s root, the scratch worktree and .orca are allowed, the checkouts beside them refused', () => {
+    for (const path of [`${SPIKE}/src/a.ts`, 'src/a.ts', SPIKE, '/repo/.orca/objectives/o/spikes/S2.draft.md',
+      '/repo/.orca/spikes/other-S1/a.ts', '/tmp/scratch.txt'])
+      expect(editDenial(SPIKE, path, '/repo')).toBe(null)
+    for (const path of ['/repo/main/a.ts', '/repo/orca-x/a.ts', '/repo/.bare/config', '/repo/CLAUDE.md', '../../../main/a.ts'])
+      expect(editDenial(SPIKE, path, '/repo')).toMatch(/this agent works in \/repo\/\.orca\/spikes\//)
+    // Without the root, the parent would be taken for it, and the checkouts let through.
+    expect(editDenial(SPIKE, '/repo/main/a.ts')).toBe(null)
+  })
 })
 
 // ---------- the hook against the engine ----------
@@ -147,7 +176,7 @@ function beneath(on: On, o: { ids?: string[]; spawned?: Spawned[]; called?: Call
   on('tool.offer', () => ({ isOffered: true }))
   on('fs.exists', ($, e) => {
     if (o.disk?.isGone) throw new Error('disk gone')
-    return { value: e.path === `${ROOT}/.orca` }
+    return { value: e.path === `${ROOT}/.orca` || e.path === `${ROOT}/.orca/objectives` }
   })
   on('classic.SubagentStart', () => ({}))
   on('classic.SubagentStop', () => ({}))
@@ -182,6 +211,38 @@ describe('spawns', () => {
     const started = await $.agent.spawn(spawnInput('orca:objective-implement', `Worktree: ${WT}\nBrief: /repo/.orca/o/brief.md`))
     expect(started).toMatchObject({ agentId: 't1' })
     expect(spawned).toEqual([{ cwd: WT, prompt: `Worktree: ${WT}\nBrief: /repo/.orca/o/brief.md`, subagentType: 'orca:objective-implement' }])
+  })
+
+  test('an orca:spike spawn runs in its scratch worktree, and edits only it and .orca', async ($, on) => {
+    forgetPins()
+    const spawned: Spawned[] = []
+    const called: Called[] = []
+    beneath(on, { ids: ['s1'], spawned, called })
+    const prompt = `Worktree: ${SPIKE}\nSpike: /repo/.orca/objectives/o/spikes/S2.md\nTimebox: 15m`
+    expect(await $.agent.spawn(spawnInput('orca:spike', prompt))).toMatchObject({ agentId: 's1' })
+    expect(spawned).toEqual([{ cwd: SPIKE, prompt, subagentType: 'orca:spike' }])
+    const denied = async (file_path: string) => (await call($, { tool: 'Write', file_path, content: 'x', agentId: 's1' })).deny
+    expect(await denied('/repo/main/a.ts')).toContain(SPIKE)
+    expect(await denied('/repo/orca-x/a.ts')).toContain('/repo/orca-x/a.ts')
+    expect(await denied(`${SPIKE}/try.ts`)).toBe(undefined)
+    expect(await denied('/repo/.orca/objectives/o/spikes/S2.draft.md')).toBe(undefined)
+    expect(await denied('/tmp/x')).toBe(undefined)
+    await call($, { tool: 'Bash', command: 'ls', agentId: 's1' })
+    expect(called[called.length - 1]?.command).toBe('ls')
+  })
+
+  test('the scratch shape pins only orca:spike, and orca:spike only by it', async ($, on) => {
+    forgetPins()
+    const spawned: Spawned[] = []
+    beneath(on, { ids: ['s2', 's3', 's4', 's5'], spawned })
+    // Another type given a .orca/spikes/ path stays unpinned.
+    await $.agent.spawn(spawnInput('orca:objective-implement', `Worktree: ${SPIKE}`))
+    // orca:spike given an orca-* sibling, a spikes path with no objectives beside it, or the root.
+    await $.agent.spawn(spawnInput('orca:spike', `Worktree: ${WT}`))
+    await $.agent.spawn(spawnInput('orca:spike', 'Worktree: /elsewhere/.orca/spikes/x-S1'))
+    await $.agent.spawn(spawnInput('orca:spike', 'Worktree: /repo/main'))
+    expect(spawned.map(s => s.cwd)).toEqual([undefined, undefined, undefined, undefined])
+    expect((await call($, { tool: 'Write', file_path: '/repo/main/a.ts', content: 'x', agentId: 's3' })).deny).toBe(undefined)
   })
 
   test('a workflow spawn goes on unchanged and its id is bound', async ($, on) => {
@@ -396,6 +457,10 @@ describe('bindings over time', () => {
     await $.agent.spawn(spawnInput('orca:objective-implement', 'fix round 3', { resume: { agentId: 't9' }, cwd: WT }))
     expect(spawned).toEqual([{ cwd: WT, prompt: 'fix round 3', subagentType: 'orca:objective-implement' }])
     expect((await call($, { tool: 'Edit', file_path: '/repo/main/a.ts', old_string: 'a', new_string: 'b', agentId: 't9' })).deny).toContain(WT)
+    // A spike agent's lost binding comes back by its own shape, root and all.
+    await $.agent.spawn(spawnInput('orca:spike', 'go on', { resume: { agentId: 's9' }, cwd: SPIKE }))
+    expect((await call($, { tool: 'Write', file_path: '/repo/main/a.ts', content: 'x', agentId: 's9' })).deny).toContain(SPIKE)
+    expect((await call($, { tool: 'Write', file_path: `${SPIKE}/a.ts`, content: 'x', agentId: 's9' })).deny).toBe(undefined)
     // A cwd that is no orca worktree binds nothing.
     await $.agent.spawn(spawnInput('orca:objective-implement', 'go on', { resume: { agentId: 't10' }, cwd: '/repo/main' }))
     expect((await call($, { tool: 'Edit', file_path: '/repo/main/a.ts', old_string: 'a', new_string: 'b', agentId: 't10' })).deny).toBe(undefined)

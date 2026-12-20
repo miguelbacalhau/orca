@@ -4,7 +4,7 @@
 
 load helpers
 
-CALLABLE="council interview loop new open spike status"
+CALLABLE="archive council interview loop new open spike status"
 
 # frontmatter <skill> — the skill file's frontmatter, without its fences.
 frontmatter() {
@@ -17,7 +17,7 @@ description() {
   frontmatter "$1" | sed -n 's/^description: //p'
 }
 
-@test "every skill says whether the session may invoke it: seven may, the other ten may not" {
+@test "every skill says whether the session may invoke it: eight may, the other nine may not" {
   local dir name want n=0
   for dir in "$ORCA_ROOT"/skills/*/; do
     name="$(basename "$dir")"
@@ -53,8 +53,8 @@ description() {
     grep -qF 'scripts/orca.sh objective current "$PWD"' "$ORCA_ROOT/skills/$name/SKILL.md" \
       || { echo "$name: no objective current gate" >&2; return 1; }
   done
-  # each of the five opened to the session says when the session may invoke it
-  for name in status council open loop new; do
+  # each of the six opened to the session says when the session may invoke it
+  for name in status council open loop new archive; do
     grep -q '^\*\*When the session invokes this\.\*\*' "$ORCA_ROOT/skills/$name/SKILL.md" \
       || { echo "$name: no invocation guard" >&2; return 1; }
   done

@@ -4,7 +4,7 @@ Every user-facing skill in detail. The [README](../README.md#commands) has the o
 
 **Run, objective, or loop.** A run (`/orca:run`) takes one confirmed brief to a finished deliverable autonomously: a spec, parallel work items, one report, and `/orca:retry` and `/orca:followup` for what comes after. An objective (`/orca:new`, then `/orca:open` in any later session) is for work you expect to come back to, with you deciding along the way: a recorded discussion, a reviewed plan of sequential phases on one branch, each phase reviewed round by round, and more decisions and phases whenever there is more to do. `/orca:loop` adds one small phase to the objective your session has open, and `/orca:auto` lets that objective run unattended; outside an objective both refuse. A small fix on a run's deliverable is done by hand, or through `/orca:review`'s address flow.
 
-**Commands the session may invoke itself.** `/orca:status`, `/orca:council`, `/orca:open`, `/orca:loop`, `/orca:new`, `/orca:spike`, and `/orca:interview` can be started by the session when the conversation calls for one — each says below what it does differently then. The other ten run only when you type them: `/orca:run`, `/orca:auto`, `/orca:pr`, `/orca:archive`, `/orca:init`, `/orca:config`, `/orca:doctor`, `/orca:retry`, `/orca:followup`, `/orca:review`.
+**Commands the session may invoke itself.** `/orca:status`, `/orca:council`, `/orca:open`, `/orca:loop`, `/orca:new`, `/orca:spike`, `/orca:interview`, and `/orca:archive` can be started by the session when the conversation calls for one — each says below what it does differently then. The other nine run only when you type them: `/orca:run`, `/orca:auto`, `/orca:pr`, `/orca:init`, `/orca:config`, `/orca:doctor`, `/orca:retry`, `/orca:followup`, `/orca:review`.
 
 - [`/orca:run`](#orcafeature-idea)
 - [`/orca:new`](#orcanew-idea)
@@ -195,6 +195,8 @@ Retires finished runs from triage and removes their git footprint. The run direc
 A run is archivable only when its report exists, `## Blocked` is `None`, no live lease owns it, **every `feature/<slug>` branch attributed to it (integration and item) is merged into the trunk** — or into the trunk's upstream remote-tracking ref — or already gone, and every `orca-*` worktree it left is clean, unlocked, not your current directory, and not holding a run branch checked out elsewhere.
 
 `triage archive --scan --fetch` first refreshes the trunk's upstream remote-tracking ref with one fetch — no branch or remote written; an unreachable remote is said in one line and the scan goes on with the local refs — then reports each finished run as `ARCHIVABLE:` (with one `PRUNE:` line per worktree and branch it would remove) or `KEPT:` with a reason: `NOT_LANDED`, `WORKTREE_IN_USE`, `NOT_CLEAN`, `LEASE_LIVE`, `NO_TRUNK`. The skill shows both and asks before removing anything.
+
+The session starts `/orca:archive` itself only when you ask to clean up, retire, or archive finished work, or to undo an archive. It still shows every removal and waits for your yes, and abandons an unlanded objective only when you named it.
 
 Archiving re-checks the gate, removes the worktrees and then the branches (never `--force`), and writes an `archived` marker beside `report.md` recording each removal and branch tip. An archived run shows as one `ARCHIVED:` line in triage, stays addressable by fragment, and `/orca:followup` can still pick it. `--undo` removes the marker and recreates the branches at their recorded tips.
 

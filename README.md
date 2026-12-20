@@ -8,13 +8,15 @@ A [Claude Code](https://claude.com/claude-code) plugin for autonomous, multi-age
 
 ```text
 /orca:run <idea>         # interview → brief → spec → work loop → report
-/orca:new <idea>         # an objective: discussion → decisions → reviewed phase plan → phase loop
+/orca:new <idea>         # an objective: discussion → spec and decisions → reviewed phase plan → phase loop
 /orca:open [objective]   # re-open an objective and carry it forward from where it stands
 /orca:review             # review the deliverable in your editor; comments round-trip
 /orca:pr                 # publish a delivered run or objective as a draft GitHub pull request
 /orca:retry              # finish a run's blocked items, after resolving them with you
 /orca:followup           # turn a run's optional follow-ups into the next brief
 /orca:loop [change]      # one small phase in this session's objective: implement, review, fix until clean, commit
+/orca:spike <question>   # a timeboxed throwaway experiment in this session's objective; only the findings are kept
+/orca:interview          # stress-test this session's objective's spec, section by section
 /orca:auto               # let this session's objective run unattended: decide instead of asking, defer what can't run
 /orca:status             # read-only dashboard: what's in flight and what to do next
 /orca:archive            # retire landed runs, and objectives landed or abandoned
@@ -123,7 +125,7 @@ Full detail for each is in [docs/commands.md](docs/commands.md).
 
 **`/orca:run <idea>`** — Resumes an interrupted run, runs a queued brief from `.orca/feat-briefs/`, or interviews a new idea. The interview researches the code the idea touches and pushes back on scope until the brief — outcome, features, non-goals, constraints, and a *doubt rule* for ambiguities — is unambiguous. You then confirm the brief once, and the run goes to a report without further questions. Anything it can't resolve becomes a `blocked` item in the report, with the options for you to choose between. You can decline the run and leave the brief queued.
 
-**`/orca:new <idea>`** — Starts an objective under `.orca/objectives/`. Its files and worktree are created at once, and the worktree is provisioned in the background while the code the idea touches is researched. The discussion then writes the outcome, non-goals, and constraints into `objective.md`, and every question into `decisions.md` as it is raised or settled. Your idea stays the scope: nearby issues the research finds become non-goals, and anything that would widen it is offered as its own objective first. Once no decision is open, the session offers to start. When you say go, a planner proposes sequential phases, an independent reviewer attacks the plan, and you confirm it once. Each phase then runs in the objective's worktree: one agent implements it, fixes every round, and commits; a fresh reviewer attacks each round; a deterministic round engine decides every next step until a round has no Critical/High. Disputes, stalls, and questions come to you and are recorded as decisions — or block the phase until you decide. Each phase adds its entry and follow-ups to the objective's report. Once every phase is done, a final verification checks the whole branch, and a regression it finds becomes one more phase. See [Objectives](docs/objectives.md).
+**`/orca:new <idea>`** — Starts an objective under `.orca/objectives/`. Its files and worktree are created at once, and the worktree is provisioned in the background while the code the idea touches is researched. The discussion then writes two files as it goes: `spec.md` — the outcome, the non-goals, the constraints, and the design points, always saying what holds now — and `decisions.md` — every question, as it is raised or settled. Your idea stays the scope: nearby issues the research finds become non-goals, and anything that would widen it is offered as its own objective first. From the discussion the session can run a spike, convene a council, research again, interview the spec, or run a small change, and comes back each time. Once no decision is open, the session offers to start. When you say go, a planner proposes sequential phases within the spec, each citing the sections it realizes, an independent reviewer attacks the plan, and you confirm it once. Each phase then runs in the objective's worktree: one agent implements it, fixes every round, and commits; a fresh reviewer attacks each round; a deterministic round engine decides every next step until a round has no Critical/High. Disputes, stalls, and questions come to you and are recorded as decisions — or block the phase until you decide. Each phase adds its entry and follow-ups to the objective's report. Once every phase is done, a final verification checks the whole branch against the phases' acceptance lines and the spec, and a regression it finds becomes one more phase. When the session starts one itself, it asks you to confirm the idea and the slug first. See [Objectives](docs/objectives.md).
 
 **`/orca:open [objective]`** — Re-opens an objective in this session (one session drives an objective at a time) and loads only a bounded digest of it, then continues where its files say it stands: the discussion, the planning gate, the phase loop — resuming an interrupted phase with a fresh implementer — or what's next once every phase is done.
 
@@ -136,6 +138,10 @@ Full detail for each is in [docs/commands.md](docs/commands.md).
 **`/orca:followup [run]`** — Lets you pick from a finished run's optional follow-ups (deferred findings, known gaps) and writes them into a new brief for `/orca:run`.
 
 **`/orca:loop [instructions]`** — For a change too small to plan, inside the objective this session has open: your session writes it as one short phase from the conversation, without asking you to confirm it, and runs it through the objective's phase loop — implemented, independently reviewed round after round until no Critical/High finding remains, and committed in the objective's worktree. Outside an objective it refuses and points at `/orca:new` and `/orca:open`; work it can't describe in a few lines goes to the objective's discussion.
+
+**`/orca:spike <question>`** — For a question in an objective that discussing will not settle: whether an approach works, how a library behaves, how hard a change is. One agent tries it in a scratch worktree under `.orca/spikes/`, within a timebox (15 minutes unless you name one), while the conversation goes on. What stays is `spikes/S<n>.md` — a verdict, a one-line answer, what was tried and learned; the scratch worktree is removed, and no code is kept or committed. The result is written into the decision it informs and, where it fixes the design, into the spec.
+
+**`/orca:interview [section]`** — Walks the spec of the objective this session has open, section by section, asking what a planner would otherwise have to guess — a term with two readings, an unstated error case, an interface nobody defined — and writes each answer into the spec and the decisions as you give it. It does not run while a phase is active.
 
 **`/orca:auto [instructions]`** — For when you step away (overnight, say): the objective this session has open keeps going without you. Every question its planning gate and phase loop would put to you — the plan confirmation, the implementer's questions, disputed findings, stalls, red checks, a failed final verification — your session decides itself and records as a decision. A check it cannot run right now (a locked screen, a missing service) is deferred, with the steps to run it recorded as follow-ups, and the work goes on. Only what needs your hands stops it: a permission prompt, the reviewer unavailable, rewritten history. When the running phases are finished it closes with every decision it made and everything it deferred. Outside an objective it refuses and points at `/orca:new` and `/orca:open`.
 
@@ -181,10 +187,10 @@ The full lifecycle — pre-flight gates, escalation rules, the run band, the dec
 /orca:new <idea> → files + worktree ∥ research → discussion → decisions → phase plan → plan review → confirm → phase loop → final verification
 ```
 
-1. **Discussion** — the outcome, non-goals, and constraints land in `objective.md`; every question lands in `decisions.md` as `open`, `decided`, or `deferred`, the moment it is raised or settled.
-2. **Planning** — with no decision open, `orca:phases` proposes sequential phases (goal, acceptance lines, the decisions each realizes), a verb validates the proposal, and the reviewer attacks it; Critical/High findings get one revise round. You confirm the plan once.
+1. **Discussion** — the outcome, non-goals, constraints, and design points land in `spec.md`, rewritten in place as they change; every question lands in `decisions.md` as `open`, `decided`, or `deferred`, the moment it is raised or settled. `objective.md` keeps the title and your idea. Spikes (`/orca:spike`) answer what needs evidence, and the interview (`/orca:interview`) stress-tests the spec.
+2. **Planning** — with no decision open, `orca:phases` proposes sequential phases (goal, acceptance lines, the decisions and spec sections each realizes), a verb validates the proposal, and the reviewer attacks it; Critical/High findings get one revise round. You confirm the plan once.
 3. **Phase loop** — each phase, in order, on `feature/<slug>` in one worktree: one implementer, kept alive for the phase, implements, fixes every round, and commits; a fresh reviewer attacks each round; `orca.sh rounds next` reads the phase's files and decides every next step until a round has no Critical/High. What only you can decide comes to you and is recorded as a decision; deciding later blocks the phase and stops the pass until a replan. Each round runs the checks that cover the change; the full checks run once, before the phase commits.
-4. **Final verification** — once every phase is done, a verifier runs the full checks on the finished branch and confirms every phase's acceptance still holds. A regression becomes one more phase, run the same way.
+4. **Final verification** — once every phase is done, a verifier runs the full checks on the finished branch and confirms every phase's acceptance still holds and the branch delivers the spec. A regression becomes one more phase, run the same way.
 5. **Report** — each phase adds its entry (review rounds, declines, checks) and its follow-ups to `report.md`, which `/orca:review` and `/orca:pr` read like a run's.
 
 Everything is a file under `.orca/objectives/`, so `/orca:open` continues an objective from any session — one session holds it at a time, and its claim ends with that session (exit or `/clear`) — and the objective band shows its decisions or phases above the prompt:
@@ -278,7 +284,7 @@ Bypass mode applies to the **whole session**, not just the run, so a dedicated s
 
 | Path | Contents |
 |---|---|
-| `skills/<name>/SKILL.md` | The fifteen skills. |
+| `skills/<name>/SKILL.md` | The seventeen skills. |
 | `agents/<stage>.md` | The twenty-five agents, loaded as `orca:<stage>`. |
 | `scripts/orca.sh`, `scripts/lib.sh`, `scripts/verbs/` | The [orca CLI](docs/cli.md). |
 | `scripts/*.workflow.js` | Workflow scripts: the work loop, the spec gate, research. |

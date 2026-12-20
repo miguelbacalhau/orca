@@ -10,21 +10,21 @@ Only orca's own agent types, each read by its own line at the top of its task me
 
 | Line | Agents |
 |---|---|
-| `Worktree:` | `implement`, `fix`, `commit`, `review-*` (runs); `objective-implement`, `objective-verify`, `objective-review-*`, `phases`, `phases-review-*`, `provision`, `address` |
+| `Worktree:` | `implement`, `fix`, `commit`, `review-*` (runs); `objective-implement`, `objective-verify`, `objective-review-*`, `phases`, `phases-review-*`, `provision`, `address`; `spike` (its scratch worktree) |
 | `Integration worktree:` | `merge`, `integrate`, `plan` |
 | `Review worktree:` | `spec-review-*` |
 
 The line counts only in the message's leading block of `Label: value` lines, so a label quoted further down — in your idea, a finding, a comment — pins nothing. Every other agent is left alone: `spec`, `research`, `council`, `audit`, `doctor`, `objective-open`, and the verb hook's calls.
 
-The path on the line is checked before it is used: absolute, no `.` or `..` segment, a last segment that starts `orca-`, and a `.orca` directory beside it. A line that fails leaves the agent unpinned; the hook never refuses a spawn.
+The path on the line is checked before it is used: absolute, no `.` or `..` segment, a last segment that starts `orca-`, and a `.orca` directory beside it. A `spike` agent's path is checked differently: absolute, no `.` or `..` segment, `<repo-root>/.orca/spikes/<name>` with nothing below it, and a `.orca/objectives` directory at that root. A line that fails leaves the agent unpinned; the hook never refuses a spawn.
 
 ## What pinning does
 
-- **Agents the session starts** (an objective's implementer, verifier, planner, reviewers, provisioner; the address agent) run with the worktree as their working directory.
+- **Agents the session starts** (an objective's implementer, verifier, planner, reviewers, provisioner, and spike agent; the address agent) run with the worktree as their working directory.
 - **A run's workflow agents** cannot be given a working directory, so the hook binds each by its agent id:
   - every Bash command starts with `cd '<worktree>' || exit 97` on a line of its own — a worktree that is gone fails the command with exit 97 instead of running it somewhere else. The agent's first shell result carries one note saying where its commands start;
   - Glob and Grep search the worktree when given no path, and resolve a relative path against it.
-- **Either kind** is refused an `Edit`, `Write`, or `NotebookEdit` on a file under the repository root that is neither in its own worktree nor in `.orca/`: your default worktree, your other worktrees, other `orca-*` worktrees, `.bare/`, and files at the root itself. Reads are never refused, and nothing outside the repository is. The check is on the path as written, not on where a symbolic link leads: a placed secret in a worktree (`<worktree>/.env`) is a link through `.orca/secrets/` to your default worktree's file when the store entry is linked there, so an agent that edits it edits your file — as it always has with store entries you linked by hand.
+- **Either kind** is refused an `Edit`, `Write`, or `NotebookEdit` on a file under the repository root that is neither in its own worktree nor in `.orca/`: your default worktree, your other worktrees, other `orca-*` worktrees, `.bare/`, and files at the root itself. A `spike` agent's own worktree is its scratch worktree, so it may edit anything there and under `.orca/` — where its findings draft is — and nothing else under the repository root. Reads are never refused, and nothing outside the repository is. The check is on the path as written, not on where a symbolic link leads: a placed secret in a worktree (`<worktree>/.env`) is a link through `.orca/secrets/` to your default worktree's file when the store entry is linked there, so an agent that edits it edits your file — as it always has with store entries you linked by hand.
 
 A resumed agent keeps the directory of its first spawn.
 

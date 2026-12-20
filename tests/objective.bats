@@ -46,10 +46,12 @@ decision() {
     "$1" "$3" "$2" "${4:-discussion}" "$1" >>"$D/decisions.md"
 }
 
-# phase <id> <state> <title> [commit|blocked-on] — one phases.md entry.
+# phase <id> <state> <title> [commit|blocked-on] [spec] — one phases.md
+# entry; a fifth argument is its `**Spec:**` line's value.
 phase() {
   {
     printf '\n## %s — %s\n**State:** %s\n**Source:** plan\n**Decisions:** D1\n' "$1" "$3" "$2"
+    [ -z "${5:-}" ] || printf '**Spec:** %s\n' "$5"
     printf '**Goal:** BODY-TEXT-goal-%s\n**Acceptance:**\n- BODY-TEXT-acceptance\n' "$1"
     case "$2" in
       done) printf '**Commit:** %s\n' "${4:-0123456789abcdef0123456789abcdef01234567}" ;;
@@ -1220,6 +1222,7 @@ A second outcome line never shown./' "$D/spec.md"
   local want
   want="# Rate limit the public API
 Outcome: Public routes answer 429 past a per-key budget.
+Spec: no design points
 State: active
 Worktree: $R/orca-alpha (dirty)
 Branch: feature/alpha
@@ -1826,6 +1829,350 @@ blocked_section() { # the lines under report.md's ## Blocked, blanks dropped
   [ "$(frame_value phase)" = P2 ]
   grep -qx '\*\*Source:\*\* verify' "$D/phases.md"
   state_is ready
+}
+
+# ---- the spec's sections: citations, the brief, the digest ----------------
+
+# design_spec — $D's spec.md with an outcome and three design points, one
+# of them holding a fenced block with headings of its own.
+design_spec() {
+  cat >"$D/spec.md" <<'EOF'
+# Spec
+
+## Outcome
+
+Routes answer 429.
+
+## Non-goals
+
+- No UI.
+
+## Constraints
+
+## Design
+
+###   Config   format
+
+One file, `limits.toml`.
+
+```toml
+### not a heading
+## Design
+[limits]
+```
+
+#### Keys
+
+`rate`, `burst`.
+
+### Errors
+
+A 429 with a JSON body.
+
+### Storage
+
+In memory.
+EOF
+}
+
+# proposal_phase <id> <title> [spec] — one pending phase appended to the proposal.
+proposal_phase() {
+  {
+    printf '\n## %s — %s\n**State:** pending\n**Source:** plan\n**Decisions:** D1\n' "$1" "$2"
+    [ -z "${3:-}" ] || printf '**Spec:** %s\n' "$3"
+    printf '**Goal:** g\n**Acceptance:**\n- a\n'
+  } >>"$D/plan/proposed.md"
+}
+
+planning_spec() { # an objective with design_spec, D1 decided, an empty proposal
+  new_objective "${1:-alpha}"
+  design_spec
+  decision D1 decided 'Per key?'
+  mkdir -p "$D/plan"
+  printf '# Phases\n' >"$D/plan/proposed.md"
+}
+
+@test "plan-accept --check: a citation that resolves passes; one that does not, or matches two headings, is PLAN_BAD_SPEC" {
+  planning_spec
+  proposal_phase P1 'One' 'Design › Config format; Design > Errors'
+  proposal_phase P2 'Two' '  Design  ›  Storage ;'
+  proposal_phase P3 'Three' 'none'
+  proposal_phase P4 'Four'
+  proposal_phase P5 'Five' 'Non-goals'
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  [ "$(frame_value phases)" = 5 ]
+  [ "$(frame_value uncited)" = 0 ]
+
+  # unknown, a `### ` inside a fence, a deeper heading, a bare point title
+  local bad
+  for bad in 'Design › Nope' 'Design › not a heading' 'Design › Keys' 'Errors' 'Design › Config format › Keys'; do
+    printf '# Phases\n' >"$D/plan/proposed.md"
+    proposal_phase P1 'One' "Design › Errors; $bad"
+    run orca objective plan-accept "$D" --check
+    assert_fail_reason PLAN_BAD_SPEC
+    [[ "$output" == *"P1 cites spec section '$bad', which spec.md does not have"* ]] || return 1
+    run orca objective plan-accept "$D"
+    assert_fail_reason PLAN_BAD_SPEC
+    [ -f "$D/plan/proposed.md" ] && ! grep -q '^## P1' "$D/phases.md"
+  done
+
+  # the same title twice is ambiguous
+  printf '\n### Errors\n\nAgain.\n' >>"$D/spec.md"
+  printf '# Phases\n' >"$D/plan/proposed.md"
+  proposal_phase P1 'One' 'Design › Errors'
+  run orca objective plan-accept "$D" --check
+  assert_fail_reason PLAN_BAD_SPEC
+  [[ "$output" == *"'Design › Errors', which spec.md has 2 times"* ]] || return 1
+}
+
+@test "a literal dash on the Spec line is a citation, PLAN_BAD_SPEC in plan-accept, phase-add, and phase-start" {
+  planning_spec
+  proposal_phase P1 'One' '-'
+  run orca objective plan-accept "$D" --check
+  assert_fail_reason PLAN_BAD_SPEC
+  [[ "$output" == *"P1 cites spec section '-'"* ]] || return 1
+  rm "$D/plan/proposed.md"
+  local b="$BATS_TEST_TMPDIR/block.md"
+  printf '## P1 — Small\n**State:** pending\n**Source:** loop\n**Decisions:** none\n**Spec:** -\n**Goal:** g\n**Acceptance:**\n- a\n' >"$b"
+  run orca objective phase-add "$D" "$b"
+  assert_fail_reason PLAN_BAD_SPEC
+  phase P1 pending 'Dash' '' '-'
+  run orca objective phase-start "$D" P1
+  assert_fail_reason PLAN_BAD_SPEC
+  grep -qx '\*\*State:\*\* pending' "$D/phases.md"
+  # an empty value cites nothing
+  sed -i.bak 's/^\*\*Spec:\*\* -$/**Spec:**/' "$D/phases.md"
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  grep -qx 'None.' "$D/phases/P1/brief.md"
+}
+
+@test "a point whose title starts with \"> \" is cited with either separator" {
+  planning_spec
+  printf '\n### > threshold\n\nAbove it, refuse.\n\n### › floor\n\nBelow it, pass.\n' >>"$D/spec.md"
+  proposal_phase P1 'One' 'Design › > threshold; Design › › floor'
+  proposal_phase P2 'Two' 'Design > > threshold; Design > Errors; Design > › floor'
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  run orca objective phase-start "$D" P2
+  [ "$status" -eq 0 ]
+  grep -qx '### Design › > threshold' "$D/phases/P2/brief.md"
+  grep -qx 'Above it, refuse.' "$D/phases/P2/brief.md"
+  grep -qx '### Design › › floor' "$D/phases/P2/brief.md"
+  grep -qx 'Below it, pass.' "$D/phases/P2/brief.md"
+  grep -qx '### Design › Errors' "$D/phases/P2/brief.md"
+}
+
+@test "plan-accept --check: a citation list longer than a pipe buffer still counts what it cites" {
+  planning_spec
+  local long
+  long="$(printf 'Design › Gone %.0s; ' $(seq 1 6000))"
+  phase P1 done 'Old' '' "Design; $long"
+  [ "$(wc -c <"$D/phases.md")" -gt 70000 ]
+  cp "$D/phases.md" "$D/plan/proposed.md"
+  proposal_phase P2 'New'
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  [ "$(frame_value uncited)" = 0 ]
+}
+
+@test "plan-accept: a kept done phase with a stale citation is not checked" {
+  planning_spec
+  phase P1 done 'Old' '' 'Design › Gone since'
+  cp "$D/phases.md" "$D/plan/proposed.md"
+  proposal_phase P2 'New' 'Design › Errors'
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value kept)" = 1 ]
+  grep -qx '\*\*Spec:\*\* Design › Gone since' "$D/phases.md"
+}
+
+@test "plan-accept --check frames the Design points no phase cites" {
+  planning_spec
+  phase P1 done 'Old' '' 'Design › Storage'
+  cp "$D/phases.md" "$D/plan/proposed.md"
+  proposal_phase P2 'New' 'Outcome'
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  [ "$(frame_value uncited)" = 2 ]
+  [ "$(frame_value uncited.1.b64 | base64 --decode)" = 'Design › Config format' ]
+  [ "$(frame_value uncited.2.b64 | base64 --decode)" = 'Design › Errors' ]
+  # a phase citing Design whole cites every point; an empty Design has none
+  proposal_phase P3 'All of it' 'Design'
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  [ "$(frame_value uncited)" = 0 ]
+  printf '# Spec\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Design\n' >"$D/spec.md"
+  cp "$D/phases.md" "$D/plan/proposed.md"
+  proposal_phase P2 'One'
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  [ "$(frame_value uncited)" = 0 ]
+}
+
+@test "phase-add: PLAN_BAD_SPEC on an unknown section" {
+  new_objective alpha
+  design_spec
+  local b="$BATS_TEST_TMPDIR/block.md"
+  printf '## P1 — Small\n**State:** pending\n**Source:** loop\n**Decisions:** none\n**Spec:** Design › Nope\n**Goal:** g\n**Acceptance:**\n- a\n' >"$b"
+  cp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  run orca objective phase-add "$D" "$b"
+  assert_fail_reason PLAN_BAD_SPEC
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  sed -i.bak 's/Design › Nope/Design > Errors/' "$b"
+  run orca objective phase-add "$D" "$b"
+  [ "$status" -eq 0 ]
+  grep -qx '\*\*Spec:\*\* Design > Errors' "$D/phases.md"
+}
+
+@test "phase-start: the brief carries each cited section's body, a whole-section citation with its sub-headings demoted, None when it cites nothing" {
+  new_objective alpha
+  design_spec
+  decision D1 decided 'Per key?'
+  phase P1 pending 'Points' '' 'Design > Errors; Design › Config format'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  local want
+  want="# P1 — Points
+**Decisions:** D1
+**Spec:** Design > Errors; Design › Config format
+**Goal:** BODY-TEXT-goal-P1
+**Acceptance:**
+- BODY-TEXT-acceptance
+
+**Objective:** \`$D/objective.md\`
+**Spec file:** \`$D/spec.md\`
+
+## Spec
+
+### Design › Errors
+
+A 429 with a JSON body.
+
+### Design › Config format
+
+One file, \`limits.toml\`.
+
+\`\`\`toml
+### not a heading
+## Design
+[limits]
+\`\`\`
+
+#### Keys
+
+\`rate\`, \`burst\`.
+
+## Decisions
+
+### D1 — Per key?
+**State:** decided
+**Source:** discussion
+**Options:** a · b
+**Why:** BODY-TEXT-why-D1"
+  if [ "$(cat "$D/phases/P1/brief.md")" != "$want" ]; then
+    printf 'expected:\n%s\nactual:\n%s\n' "$want" "$(cat "$D/phases/P1/brief.md")" >&2
+    return 1
+  fi
+
+  # a whole section: its points one level down, the fence left alone
+  new_objective beta
+  design_spec
+  decision D1 decided 'Per key?'
+  phase P1 pending 'Whole' '' 'Design'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  local brief="$D/phases/P1/brief.md"
+  grep -qx '### Design' "$brief"
+  grep -qx '####   Config   format' "$brief"
+  grep -qx '#### Errors' "$brief"
+  grep -qx '#### Storage' "$brief"
+  grep -qx '#### Keys' "$brief"
+  grep -qx '### not a heading' "$brief"
+  grep -qx 'In memory.' "$brief"
+  [ "$(grep -c '^### ' "$brief")" = 3 ]   # Design, the fenced line, D1
+
+  # nothing cited
+  new_objective gamma
+  design_spec
+  decision D1 decided 'Per key?'
+  phase P1 pending 'Nothing' '' 'none'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  [ "$(sed -n '/^## Spec$/,/^## Decisions$/p' "$D/phases/P1/brief.md")" = "$(printf '## Spec\n\nNone.\n\n## Decisions')" ]
+  ! grep -q 'A 429' "$D/phases/P1/brief.md" || return 1
+}
+
+@test "phase-start: a pending phase with a stale citation is PLAN_BAD_SPEC and stays pending; an active one re-renders with the marker line" {
+  new_objective alpha
+  design_spec
+  decision D1 decided 'Per key?'
+  phase P1 pending 'Points' '' 'Design › Errors; Design › Renamed'
+  run orca objective phase-start "$D" P1
+  assert_fail_reason PLAN_BAD_SPEC
+  grep -qx '\*\*State:\*\* pending' "$D/phases.md"
+  [ ! -e "$D/phases/P1" ] && [ ! -e "$R/orca-alpha" ]
+
+  sed -i.bak 's/Design › Renamed/Design › Storage/' "$D/phases.md"
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  grep -qx 'In memory.' "$D/phases/P1/brief.md"
+  # the spec changes under the active phase: it resumes, the brief says so
+  sed -i.bak 's/^### Storage$/### Store/' "$D/spec.md"
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value started)" = no ]
+  [ "$(sed -n '/^### Design › Storage$/,/^## Decisions$/p' "$D/phases/P1/brief.md")" = "$(printf '### Design › Storage\n\nNot in spec.md — renamed or removed since the plan.\n\n## Decisions')" ]
+  grep -qx 'A 429 with a JSON body.' "$D/phases/P1/brief.md"
+  ! grep -q 'In memory.' "$D/phases/P1/brief.md" || return 1
+}
+
+@test "phase-start: a resumed phase whose cited section changed since its clean review is reviewed again, never committed on the old review" {
+  new_objective alpha
+  design_spec
+  decision D1 decided 'Per key?'
+  phase P1 pending 'Points' '' 'Design › Errors'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  local pd="$D/phases/P1" tree
+  run orca rounds tree "$pd"
+  tree="$(frame_value tree)"
+  mkdir -p "$pd/responses" "$pd/reviews"
+  printf '{"checks":{"commands":["t"],"pass":true,"failure":""},"findings":[],"followups":[],"status":"done","questions":[],"tree":"%s"}\n' "$tree" >"$pd/responses/round-0.json"
+  run orca rounds next "$pd"
+  [ "$(frame_value action)" = review ] && [ "$(frame_value round)" = 1 ]
+  printf '{"findings":[]}\n' >"$pd/reviews/round-1.json"
+  cp "$pd/responses/round-0.json" "$pd/responses/round-1.json"
+  # resumed with the spec as it was: the brief is the same, the review stands
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  run orca rounds next "$pd"
+  [ "$(frame_value action)" = commit ] && [ "$(frame_value round)" = 1 ]
+  # the cited point changes, the phase is resumed: same code, another contract
+  sed -i.bak 's/^A 429 with a JSON body\.$/A 422 with a JSON body./' "$D/spec.md"
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  grep -qx 'A 422 with a JSON body.' "$pd/brief.md"
+  run orca rounds next "$pd"
+  [ "$(frame_value action)" = review ] && [ "$(frame_value round)" = 2 ]
+}
+
+@test "digest: the Spec line counts design points, or says none or missing" {
+  new_objective alpha
+  run orca objective digest "$D"
+  has_line 'Spec: no design points'
+  design_spec
+  run orca objective digest "$D"
+  has_line 'Spec: 3 design points'
+  printf '# Spec\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Design\n\n### Only\n' >"$D/spec.md"
+  run orca objective digest "$D"
+  has_line 'Spec: 1 design point'
+  rm "$D/spec.md"
+  run orca objective digest "$D"
+  [ "$status" -eq 0 ]
+  has_line 'Spec: missing'
+  [ ! -e "$D/spec.md" ]
 }
 
 # ---- phase-start ----------------------------------------------------------

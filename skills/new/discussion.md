@@ -1,8 +1,8 @@
 # Orca: objective — the discussion
 
-This file is read by `/orca:new` once its research returns, and by `/orca:open` when an objective's state routes to the discussion. The discussion is where an objective's intent gets captured — unhurried, adversarial about scope, free to span as many rounds and sessions as the idea needs. Its product is three files in the objective directory `<dir>`: `objective.md` — the title over the idea — `spec.md` — the outcome, the non-goals, the constraints — and `decisions.md` — one entry per question the discussion raises, written the moment it is settled, and written `open` while it is not. There is no single document at the end: each answer lands as it is given, so a discussion that stops mid-way leaves the files saying exactly where it stopped.
+This file is read by `/orca:new` once its research returns, and by `/orca:open` when an objective's state routes to the discussion. The discussion is where an objective's intent gets captured — unhurried, adversarial about scope, free to span as many rounds and sessions as the idea needs. Its product is three files in the objective directory `<dir>`: `objective.md` — the title over the idea — `spec.md` — the outcome, the non-goals, the constraints, the design — and `decisions.md` — one entry per question the discussion raises, written the moment it is settled, and written `open` while it is not. There is no single document at the end: each answer lands as it is given, so a discussion that stops mid-way leaves the files saying exactly where it stopped.
 
-The files are *what and why* — human intent, including the direction choices the discussion settles. They are not *how it maps onto the codebase*: phases, interfaces, and file ownership belong to the planner (`orca:phases`), which grounds them in its own exploration. A breakdown written here would be a guess. The discussion is not forbidden from knowing the system — the opposite: good questions come from friction between the idea and the code as it is, so `/orca:new` researches first and asks from that picture.
+The files hold intent and design at decision grade. A design point belongs in `spec.md`'s `## Design` when it was discussed or spiked, or when changing it later would change user-visible behavior or need discussing again: the approach, data shapes, interfaces that cross components (CLI flags, file formats, hook contracts), error and edge-case behavior, where the change lives. The planner (`orca:phases`) keeps the rest — file lists, ordering, phase cuts, internal helpers, and any sub-design the spec is silent on — and still explores the code itself; it builds within the spec and never overrides it. An empty `## Design` is fine: then the design is the planner's. Good questions come from friction between the idea and the code as it is, so `/orca:new` researches first and asks from that picture.
 
 ## The files
 
@@ -17,8 +17,11 @@ The files are *what and why* — human intent, including the direction choices t
 - `## Outcome` — what exists when this is done that does not exist now. **The first line is a one-sentence outcome** (it is the line of `spec.md` that `/orca:open`'s digest shows); one or two paragraphs may follow.
 - `## Non-goals` — bullets of explicitly excluded scope, each with its why where one was discussed.
 - `## Constraints` — bullets: code it must integrate with, compatibility or performance expectations, bounds on scope — each with its why.
+- `## Design` — the design points, one `### <point title>` each, the point under it at decision grade, with `(D4)` where a decision settled it.
 
-Rewrite a section whenever the discussion changes it; the file is small.
+The four `## ` headings are fixed, in that order; design points are `### ` headings under `## Design` and nowhere else. A point's title is its id — the phases cite it as `Design › <title>` — so it is short, unique in the file, and without `;`, ` › `, or ` > `. Renaming a point a pending phase cites means a replan. The spec is current truth only: no history, no "previously", no TBD — a point not yet settled is an `open` decision, not a spec line, and the why is in `decisions.md`. Fenced code blocks (a data shape, a CLI example) are fine; a heading inside a fence is not a heading.
+
+Rewrite a section in place whenever the discussion changes it; the file is small.
 
 **`decisions.md`.** One entry per question, appended under `# Decisions`:
 
@@ -53,9 +56,9 @@ EOF
 
 To settle or change an entry, read only that entry (`sed -n '/^## D3 — /,/^## D/p'` on its heading — never the whole file, which grows with the objective) and edit it in place. A decided entry that a done phase realizes is history: a change of mind about it is a new entry whose `**Why:**` names the one it overturns.
 
-**What is a decision and what is not.** A question with options the user chose between — a direction, an overturned project decision, an unknown neither the idea nor the code settles — is a D-entry. The outcome, a non-goal, or a constraint the user simply states goes into `spec.md`. When in doubt, a choice between named alternatives is a decision; a fact about the goal is not.
+**What is a decision and what is not.** A question with options the user chose between — a direction, an overturned project decision, an unknown neither the idea nor the code settles — is a D-entry, *and* its result is written into `spec.md`, under the section it shapes. The outcome, a non-goal, a constraint, or a design point the user simply states goes into `spec.md` only. When in doubt, a choice between named alternatives is a decision; a fact about the goal is not. An overturn is a new D-entry whose `**Why:**` names the one it overturns, and the spec is updated in place — it says only what holds now.
 
-**What never lands in the files:** the research report, or anything quoted from it, and anything about *how* — phases, work items, interfaces, file lists. Whatever mattered in the research lands as the user's answer to a question it raised.
+**What never lands in the files:** the research report, or anything quoted from it. Whatever mattered in the research lands as the user's answer to a question it raised.
 
 ## Scope
 
@@ -104,11 +107,9 @@ Coverage to reach by the end — through conversation, not as a checklist:
 
 Push back throughout. Play devil's advocate on scope (the user's own widenings included), hunt for unstated non-goals, and use the research to make ambiguities concrete: a named tension the user must resolve beats a generic "any non-goals?" every time.
 
-Stay at intent level in what you write down. If the conversation turns into walking the user through source at length, it has drifted from *what* into *how*; steer it back — the planner explores the code with fresh context.
-
 ## The quality bar
 
-The planner must be able to act on the files without guessing. Every tension and unknown the research surfaced inside the idea appears either *settled* — a decided entry, a constraint, or a non-goal — or *explicitly left* — an `open` entry still to discuss, or a `deferred` one the user chose to leave out. One beside the idea is a non-goal. Nothing is left silent. The files carry reasoning, not just conclusions: a non-goal with its why survives contact with an autonomous implementer; a bare bullet invites reinterpretation.
+The planner must be able to act on the files without guessing. Every tension and unknown the research surfaced inside the idea appears either *settled* — a decided entry, a constraint, or a non-goal — or *explicitly left* — an `open` entry still to discuss, or a `deferred` one the user chose to leave out. One beside the idea is a non-goal. Nothing is left silent. No Design point is tentative: one still in question is an `open` entry, not a spec line. The files carry reasoning, not just conclusions: a non-goal with its why survives contact with an autonomous implementer; a bare bullet invites reinterpretation.
 
 ## Ending
 

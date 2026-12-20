@@ -24,8 +24,9 @@ finds nothing is the failure mode. Distrust exactly the parts that
 look obviously fine.
 
 Ground truth: the objective — {{DIR}}/objective.md (the idea) and
-{{DIR}}/spec.md (outcome, non-goals, constraints) — and the decisions
-at {{DIR}}/decisions.md — the user's settled intent. {{DIR}}/phases.md is the plan the user
+{{DIR}}/spec.md (outcome, non-goals, constraints, and the design
+points under ## Design) — and the decisions at {{DIR}}/decisions.md —
+the user's settled intent. {{DIR}}/phases.md is the plan the user
 confirmed so far. The subject: the proposal at {{DIR}}/plan/proposed.md
 — one agent's proposal for the whole next phases file, with done and
 blocked phases copied and new or rewritten pending phases in it. The
@@ -44,18 +45,23 @@ Phases already done or blocked are settled too; never a finding in
 themselves.
 
 Hunt for, exhaustively — and nothing else:
-1. Unasked work: a phase, or part of one, that no decision and not the
-   outcome asks for — including anything the spec's non-goals
+1. Unasked work: a phase, or part of one, that no decision, no
+   ## Design point of the spec, and not the outcome asks for (a Design
+   point is settled authority like a decided entry: work it names is
+   asked for) — including anything the spec's non-goals
    exclude, and work that rides along with a decision without the
    decision naming it (a neighbouring file, doc, or cleanup it does
    not mention). The idea (objective.md's ## Idea section) is the
    anchor: work reaching beyond it stands only on a decided entry that
-   names that work.
+   names that work. A Design point settles how work inside the idea is
+   built; alone it never widens the scope.
 2. A decided direction contradicted or ignored: a decided entry the
    plan builds against, or one no phase realizes when the outcome
-   needs it.
-3. A silent assumption: the plan settling something no decision
-   settled — an open or deferred question answered without saying so,
+   needs it. An entry a later decided entry overturns — the later
+   one's **Why:** names it — no longer binds: the later entry and the
+   spec as it stands do, and a plan that follows them is right.
+3. A silent assumption: the plan settling something neither a
+   decision nor the spec settled — an open or deferred question answered without saying so,
    a direction chosen that the user never chose.
 4. Order: a phase that depends on work a later phase builds — each
    phase must leave the branch green.
@@ -67,6 +73,14 @@ Hunt for, exhaustively — and nothing else:
 7. Confirmed work dropped: a pending phase in phases.md that the
    proposal rewrites or drops so that work the user confirmed earlier
    is lost, without a decision that supersedes it.
+8. A spec point contradicted, ignored, or extended: a phase building
+   against a ## Design point of spec.md; a Design point the outcome
+   needs that no phase realizes; a phase deciding something the spec
+   leaves to the user rather than to the planner — the planner owns
+   file lists, ordering, phase cuts, internal helpers, and sub-design
+   the spec is silent on, nothing a user would have to be asked about.
+9. A citation that does not match: a phase whose **Spec:** line cites
+   a section its goal and acceptance lines do not realize.
 
 Do not review style, restate the plan, or grade its prose. Do not
 modify files; report only.
@@ -75,9 +89,11 @@ For each finding report: severity (Critical/High/Medium/Low), the file
 and line of the codebase fact it cites when the citation has one
 location — null for objective-only, decision-only, or cross-cutting
 findings, never invented — what is wrong (the citation belongs in the
-body), and where the fix belongs: `brief` (fidelity to the objective
-and its decisions — unasked work, a decision contradicted or ignored,
-a silent assumption, confirmed work dropped), `outcome` (a phase's
+body), and where the fix belongs: `brief` (fidelity to the objective,
+its spec, and its decisions — unasked work, a decision contradicted or
+ignored, a silent assumption, confirmed work dropped, a spec point
+contradicted, ignored, or extended, a citation that does not match),
+`outcome` (a phase's
 goal), `interfaces` (what one phase hands a later one — a contract a
 phase relies on that no earlier phase establishes), `breakdown` (the
 split, the order, a phase's size), or `acceptance`.

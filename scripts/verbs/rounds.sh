@@ -32,7 +32,11 @@
 #   worktree                   optional: the work tree the rounds build
 #                              (written by `objective phase-start`); when
 #                              present, `next` guards the tree (below)
-#   trees                      the tree guard's record, written by `next`
+#   trees                      the tree and brief guards' record, written
+#                              by `next`
+#   brief.md                   optional: the phase's brief (written by
+#                              `objective phase-start`); when present,
+#                              `next` guards it (below)
 #   reviewers                  which reviewer wrote each review, written
 #                              by `record reviewer`
 #
@@ -146,6 +150,23 @@
 #   its `commit N` into `review N+1` — so the changed tree is checked and
 #   reviewed before anything commits. Lines: review<TAB>N<TAB><tree>,
 #   drift<TAB>N.
+#
+#   The brief guard — only once a review was asked with a <dir>/brief.md
+#   there (a phase's rounds:
+#   `objective phase-start` renders it, and renders it again whenever an
+#   active phase is started again, from the spec as it is then). A
+#   review judges the change by the brief, so it counts only for the
+#   brief it was asked against: `next` records that brief's hash when it
+#   emits `review N` (brief<TAB>N<TAB><hash>, the latest emission
+#   counts), and when the latest review M has one on record and brief.md
+#   is no longer it, records a drift for round M — exactly what `record
+#   rereview M` does. So a clean review of an obsolete brief never
+#   commits: with response M written, `commit M` is `review M+1`, asked
+#   against the brief as it is now; with review M still unanswered, the
+#   round is `drifted M` and answered over the new brief first. A
+#   brief.md since removed, replaced by a symlink, or unreadable is not
+#   the brief reviewed either, and drifts the same way. A review with no
+#   brief on record is left as it is.
 #
 # tree — read-only: the tree of the work tree <dir>/worktree names (the
 #   one `git add -A` would commit), for the implementer's response.
@@ -496,6 +517,14 @@ rounds_emit() {
   if [ "$1" = review ] && [ -n "${rounds_tree:-}" ] && [ "$(rounds_trees_get review "$2")" != "$rounds_tree" ]; then
     rounds_append trees "review$rounds_tab$2$rounds_tab$rounds_tree"
   fi
+  # And the brief it is asked against is the brief it judges by.
+  if [ "$1" = review ]; then
+    rounds_brief_id
+    if [ -n "$rounds_brief" ] && [ "$(rounds_trees_get brief "$2")" != "$rounds_brief" ]; then
+      rounds_guard_target "$rounds_dir/trees"
+      rounds_append trees "brief$rounds_tab$2$rounds_tab$rounds_brief"
+    fi
+  fi
   rounds_guard_target "$rounds_dir/action"
   frame="$(emit_frame rc=0 "action=$1" "round=$2" "gating=$rounds_gating" \
     "minor=$rounds_minor" "out_of_scope=$rounds_oos" ${rounds_why:+"why=$rounds_why"})"
@@ -572,6 +601,29 @@ rounds_guard() {
   rounds_emit drifted "$n"
 }
 
+# rounds_brief_id — sets rounds_brief to the hash of <dir>/brief.md, empty
+# when there is none (a rounds directory outside a phase).
+rounds_brief_id() {
+  rounds_brief=""
+  [ -f "$rounds_dir/brief.md" ] && [ ! -L "$rounds_dir/brief.md" ] || return 0
+  rounds_brief="$(git hash-object --stdin <"$rounds_dir/brief.md" 2>/dev/null)" || rounds_brief=""
+}
+
+# rounds_brief_guard <m> — the brief guard (header): when the latest
+# review was asked against another brief.md than the one there now, a
+# drift is recorded for its round, as `record rereview` does.
+rounds_brief_guard() {
+  local was
+  [ "$1" -ge 1 ] || return 0
+  was="$(rounds_trees_get brief "$1")"
+  [ -n "$was" ] || return 0
+  rounds_brief_id
+  # A brief that is gone or cannot be hashed is not the one reviewed.
+  [ "$was" != "$rounds_brief" ] || return 0
+  rounds_guard_target "$rounds_dir/trees"
+  rounds_has_drift "$1" || rounds_append trees "drift$rounds_tab$1"
+}
+
 # rounds_worktree — the tree of the work tree <dir>/worktree names, into
 # worktree_tree_id; BAD_DIR when it names no work tree root.
 rounds_worktree() {
@@ -627,6 +679,7 @@ rounds_next() {
   done
 
   rounds_guard "$p" "$m"
+  rounds_brief_guard "$m"
 
   for ((r = 0; r <= p; r++)); do
     # An unfinished pass is answered before anything it reported is read.

@@ -22,7 +22,7 @@ Work in `<worktree>`, and edit nothing there. Bash is for running the repository
 
 Read in full:
 
-- `<dir>/spec.md`: its `## Outcome`, `## Non-goals`, and `## Constraints`.
+- `<dir>/spec.md`, all of it: its `## Outcome`, `## Non-goals`, and `## Constraints`, and every point (`### <title>`) under `## Design`.
 - `<dir>/phases.md`: every phase is done. Each one's `**Acceptance:**` lines are what it promised, and its `**Decisions:**` the decided entries it realizes.
 - `<dir>/decisions.md`, for the decided entries those phases cite.
 - Every `<dir>/phases/P<n>/overrides` that exists. A `checks-override<TAB><failure, base64><TAB><reason>` line is a red check the user accepted during that phase (`base64 -d` decodes the failure). A failure that matches one is **accepted**: you note it, but it is not a regression.
@@ -38,9 +38,16 @@ For every done phase, decide whether each of its acceptance lines **holds at the
 
 A line that no longer holds is a **regression**: a later phase undid or broke it. So is every red check from Step 3 that no override accepts and no baseline entry describes exactly.
 
-## Step 5: The outcome
+One exception, and only on affirmative evidence of intent: a line that was **superseded** on purpose. A later done phase changed that very behavior and says so — its own goal or acceptance lines state the new behavior, or a decided entry it cites does. Without that evidence a broken line is a regression like any other, whatever the spec says or leaves unsaid: a phase that broke it in passing, a spec silent on it, an empty `## Design`. With it:
+
+- the tip matches what `spec.md` says now, or the spec is silent on it → the line is superseded, not a regression. Note it under `## Accepted` (`<the line> (<phase>) — superseded by <later phase>`) and never restore it.
+- `spec.md` still states the old behavior — the later phase changed on purpose what the spec was never updated for → a **gap**, titled `conflict: <the line, short>`, for the user to settle; never a fix phase that picks a side.
+
+## Step 5: The spec
 
 Do the done phases together deliver `spec.md`'s `## Outcome` within its non-goals and constraints? A shortfall that no phase's acceptance line covered is a **gap**: work the plan never had, which the user decides on. It is not a regression, and you never plan it. Judge the outcome as written. When it is met in substance, it is met.
+
+Then take every point under `## Design` against the tip. A point the branch does not deliver, or delivers differently from what the point says, is a **gap** titled `spec: <point>` — the user decides whether the code or the spec changes. **A regression comes first:** when Step 4 already found a done phase's acceptance line for that very behavior broken, the line and the spec agree and the tip broke both — that is the regression alone, restored by the fix phase, and never also a `spec:` gap. `spec:` gaps are only the points the tip disagrees with that no acceptance line covers. Judge each in substance, not wording: code that does what the point says under other names delivers it. An empty `## Design` adds nothing.
 
 ## Step 6: Write the result
 
@@ -57,6 +64,7 @@ Do the done phases together deliver `spec.md`'s `## Outcome` within its non-goal
 
 ## Gaps
 - <title> — <what the outcome asks that no phase delivered>
+- spec: <point> — <what the point says and what the tip does instead>
 
 ## Accepted
 - <the accepted failure, one line> — <the phase whose override accepted it>
@@ -69,13 +77,14 @@ Write `None` under an empty section. A baseline entry now green is that one line
 
 ## Step 7: The fix phase — only when there are regressions
 
-Write `<fix>`: one phase block that restores what regressed, no more. The loop adds it with `objective phase-add`, which gives it the next free id:
+Write `<fix>`: one phase block that restores what regressed, no more — never a superseded line, and never anything the current `spec.md` contradicts. The loop adds it with `objective phase-add`, which gives it the next free id:
 
 ```markdown
 ## P1 — <title: restore what regressed, one line>
 **State:** pending
 **Source:** verify
 **Decisions:** <the decided D-ids of the phases whose lines it restores, or none>
+**Spec:** <the spec sections that state the behavior it restores — `Design › <point>; …`, the headings as spec.md has them now — or none>
 **Goal:** <one paragraph: what regressed, which later phase broke it when the history shows it, and that this phase restores it without undoing that later phase's own acceptance>
 **Acceptance:**
 - <one line per regression: the failing check's command passes, or the broken acceptance line, restated as it should hold>

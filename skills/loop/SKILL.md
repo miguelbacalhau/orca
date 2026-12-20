@@ -36,12 +36,13 @@ Write the phase entry from the conversation and `<args>` into a scratch file out
 **State:** pending
 **Source:** loop
 **Decisions:** <the decided D-ids it touches, usually none>
+**Spec:** <the spec sections it realizes, usually none>
 **Goal:** <one paragraph: what the change is for, and where it belongs>
 **Acceptance:**
 - <one to three lines, each a behavior the change must have, checkable from the worktree>
 ```
 
-It is the reviewer's yardstick and the implementer's test contract, so it says what the user asked for, not how to build it. It is not confirmed with the user — writing it is your judgment, and the user sees it in the closing summary. **When you cannot write it without asking** — the intent is unclear, the acceptance lines would be guesses, the change has many parts or open design questions — this is not loop work: say so, and offer to take it into the objective's discussion (`${CLAUDE_PLUGIN_ROOT}/skills/new/discussion.md`), which plans it properly. Stop either way.
+It is the reviewer's yardstick and the implementer's test contract, so it says what the user asked for, not how to build it. `**Spec:**` is usually `none`; a change that realizes a point the spec already has cites it. A change that brings a design point of its own — a new flag, a new file format — adds it to `<dir>/spec.md` as one new `### <title>` under `## Design` (append it; never read or rewrite the rest), and cites it: `**Spec:** Design › <title>`. **A change that would alter an existing Design point, or contradict a decided entry, is not loop work**: that is an overturn, which needs its own decision — say so, and offer the objective's discussion, where it becomes a new entry naming the one it overturns, with the spec updated there. Stop either way. It is not confirmed with the user — writing it is your judgment, and the user sees it in the closing summary. **When you cannot write it without asking** — the intent is unclear, the acceptance lines would be guesses, the change has many parts or open design questions — this is not loop work: say so, and offer to take it into the objective's discussion (`${CLAUDE_PLUGIN_ROOT}/skills/new/discussion.md`), which plans it properly. Stop either way.
 
 Then add it:
 
@@ -55,9 +56,12 @@ One frame: `phase` (the id it was given — the one the loop runs), `acceptance`
 - `RESTART_PENDING` → a phase restarted after a block waits to run from its earlier base, and nothing may commit before it: refuse — `/orca:open` runs it first.
 - `PLAN_BAD_ID` / `PLAN_BAD_PHASE` → the block broke the format (one `## P<n> — <title>` block, pending, `**Source:** loop`, a Goal, an acceptance line): fix it, and add once more.
 - `PLAN_UNDECIDED` → it cites a decision that is not decided: drop the reference, or settle the decision first in the discussion.
+- `PLAN_BAD_SPEC` → its `**Spec:**` line cites a section that does not resolve; the detail says which way. *`spec.md` does not have it*: correct the heading path to the spec's own `## ` and `### ` titles (those outside fenced code blocks), and add once more. *`spec.md` has it `<n>` times*: two sections share a title, which only the discussion can settle — refuse, and offer it. Drop a citation only when it was a mistake; a phase that brings its own Design point (above) never goes in without citing it.
 - Anything else (`ARCHIVED`, `BAD_DIR`, `NO_FILE`, …) → relay the detail and stop.
 
 A second failure of the same kind goes to the user.
+
+**Whenever the phase is not added** — a refusal, a failure that stops, a second failure — and Step 2 appended a Design point for it, remove that point from `<dir>/spec.md` again before stopping: the spec states only what the objective's phases carry.
 
 ## Step 3: Run it
 
@@ -66,5 +70,5 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new/loop.md` and follow it **for this one pha
 ## Guidelines
 
 - `/orca:loop` never runs outside this session's objective: no target checkout, no worktree or branch of its own, no run's integration worktree. A small fix on a run's deliverable is done by hand in the session, or through `/orca:review`'s address flow.
-- You never edit code. The scratch block file is the only file this skill writes; `phase-add` installs it, and the loop's rulings write `decisions.md`.
+- You never edit code. This skill writes the scratch block file, which `phase-add` installs, and — only when the change brings a design point of its own (Step 2) — that one new point under `<dir>/spec.md`'s `## Design`, removed again when the phase is not added; it never changes an existing point. The loop's rulings write `decisions.md`, and `spec.md` as that file's Rulings say.
 - A change that outgrows its phase mid-loop — the implementer keeps asking design questions, findings keep landing outside the goal — is discussion work. Say so, and let the user decide whether to stop: the phase stays where the files say, and `/orca:open` continues it.

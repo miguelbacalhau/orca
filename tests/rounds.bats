@@ -932,6 +932,67 @@ checked() {
   next_fails BAD_DIR
 }
 
+@test "brief guard: an answered clean round whose brief since changed is reviewed again before the commit" {
+  printf '# P1 — x\n\n## Spec\n\n### Design › Errors\n\nA 400.\n' >"$D/brief.md"
+  response 0 true
+  next_is review 1 0 0 0
+  grep -q $'^brief\t1\t[0-9a-f]\{40\}$' "$D/trees"
+  review 1 "$(f Medium m1)"
+  response 1 true "$(d m1 fixed)"
+  next_is commit 1 0 1 0
+  ! grep -q '^drift' "$D/trees" || return 1
+  # the spec changed and phase-start rendered the brief again
+  printf '# P1 — x\n\n## Spec\n\n### Design › Errors\n\nA 422.\n' >"$D/brief.md"
+  next_is review 2 0 1 0
+  next_is review 2 0 1 0
+  grep -qx $'drift\t1' "$D/trees"
+  [ "$(grep -c '^drift' "$D/trees")" = 1 ]
+  [ "$(grep -c $'^brief\t2\t' "$D/trees")" = 1 ]
+  # reviewed against the brief as it is now, it commits
+  review 2
+  next_is commit 2 0 0 0
+  next_is commit 2 0 0 0
+}
+
+@test "brief guard: an unanswered review of a brief since changed is answered again, then reviewed; a review with no brief on record is left alone" {
+  printf 'old\n' >"$D/brief.md"
+  response 0 true
+  next_is review 1 0 0 0
+  review 1 "$(f Medium m1)"
+  next_is fix-minor 1 0 1 0
+  printf 'new\n' >"$D/brief.md"
+  next_is drifted 1 0 1 0
+  response 1 true "$(d m1 fixed)"
+  next_is review 2 0 1 0
+  review 2
+  next_is commit 2 0 0 0
+  # rounds whose reviews were asked before the guard existed, or outside a phase
+  rm -rf "$D/trees" "$D/reviews" "$D/responses" && mkdir "$D/reviews" "$D/responses"
+  response 0 true
+  review 1
+  printf 'another\n' >"$D/brief.md"
+  next_is commit 1 0 0 0
+  rm "$D/brief.md"
+  next_is commit 1 0 0 0
+}
+
+@test "brief guard: a reviewed brief since removed, or replaced by a symlink, is not the brief reviewed — a fresh review, never a commit" {
+  local how
+  for how in removed symlink; do
+    rm -rf "$D/trees" "$D/reviews" "$D/responses" "$D/brief.md" && mkdir "$D/reviews" "$D/responses"
+    printf 'the brief\n' >"$D/brief.md"
+    response 0 true
+    next_is review 1 0 0 0
+    review 1 "$(f Medium m1)"
+    response 1 true "$(d m1 fixed)"
+    next_is commit 1 0 1 0
+    rm "$D/brief.md"
+    [ "$how" = removed ] || { printf 'the brief\n' >"$BATS_TEST_TMPDIR/elsewhere"; ln -s "$BATS_TEST_TMPDIR/elsewhere" "$D/brief.md"; }
+    next_is review 2 0 1 0
+    grep -qx $'drift\t1' "$D/trees"
+  done
+}
+
 @test "record rereview N: a clean round N is reviewed again before it commits" {
   guarded
   checked 0 true

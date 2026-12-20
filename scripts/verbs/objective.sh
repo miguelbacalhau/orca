@@ -36,7 +36,12 @@
 #   spec.md        `# Spec`, then `## Outcome`, `## Non-goals`,
 #                  `## Constraints`, `## Design`, in that order. The
 #                  first non-blank line under `## Outcome` is the one
-#                  the digest shows. An objective from before the split
+#                  the digest shows. `## Design` holds the design
+#                  points, one `### <title>` each; a section is named
+#                  by its heading path, `<## title>` or `<## title> ›
+#                  <### title>` (headings inside a fenced block are not
+#                  headings; titles are compared trimmed, runs of
+#                  blanks as one). An objective from before the split
 #                  keeps the first three sections at the end of
 #                  objective.md until open, plan-accept, phase-add, or
 #                  phase-start moves them (below); list and digest read
@@ -46,8 +51,11 @@
 #                  `**Options:**`, `**Decision:**`, `**Why:**`
 #   phases.md      entries `## P<n> — <title>` with a `**State:**` line
 #                  (pending | active | done | blocked) and `**Source:**`,
-#                  `**Decisions:**`, `**Goal:**`, `**Acceptance:**`,
-#                  `**Commit:**`, `**Blocked on:**`
+#                  `**Decisions:**`, `**Spec:**`, `**Goal:**`,
+#                  `**Acceptance:**`, `**Commit:**`, `**Blocked on:**`.
+#                  `**Spec:**` cites the spec.md sections the phase
+#                  realizes by heading path, separated by `;` (` > `
+#                  reads as ` › `); `none`, or no line, cites nothing
 #   report.md      `# Report: <title>`, `**Deliverable:**`, `**Deliverable
 #                  state:**`, `**Final verification:**` (once verify-done
 #                  ran), then `## Phases` (one `### ` entry per done
@@ -216,7 +224,9 @@
 #     idle        every phase done and verified
 #
 # digest — read-only, at most 40 lines whatever the objective's size,
-#   plain text: title and outcome line (spec.md's, else objective.md's), state, worktree (clean | dirty |
+#   plain text: title and outcome line (spec.md's, else objective.md's),
+#   the spec (`<n> design points`, `no design points`, or `missing`
+#   without a spec.md), state, worktree (clean | dirty |
 #   absent | unknown, untracked files counted) and branch, decision counts with the open ones listed by id
 #   and question (at most 8, the rest counted), phases done of total
 #   with one line per phase (id, state, commit or blocked-on, title —
@@ -255,6 +265,9 @@
 #       on:**` line, without a Goal, or without an
 #       acceptance line (`- ` under `**Acceptance:**`) PLAN_BAD_PHASE
 #     a referenced decision missing or not decided     PLAN_UNDECIDED
+#     a `**Spec:**` citation of a new or rewritten
+#       phase that names no section of spec.md, or more
+#       than one                                       PLAN_BAD_SPEC
 #     a pending phase with a recorded phases/P<n>/base
 #       (a restarted one) after a pending phase without
 #       one — the restarted phase must run first        PLAN_BAD_ORDER
@@ -279,7 +292,10 @@
 #   decided), restarted (the unblocked phases the proposal keeps, which
 #   start over — comma-separated, or `-`), phases (the rest),
 #   and for i = 1..phases, in file order: phase.<i>.id,
-#   phase.<i>.title.b64, phase.<i>.acceptance.
+#   phase.<i>.title.b64, phase.<i>.acceptance; then uncited — how many
+#   `Design › <point>` sections no phase of the proposal cites, done
+#   phases included (a phase citing `Design` whole cites them all) —
+#   and uncited.<i>.b64, each one's path. Reported, never a failure.
 #
 # phase-add — appends the one phase block in <block-file> to phases.md
 #   under the next id (whatever id its heading carries; the frame names
@@ -289,7 +305,8 @@
 #   heading (PLAN_BAD_ID), `**Source:** loop` (/orca:loop) or `verify` (a
 #   final verification's fix phase), pending, a Goal and an acceptance
 #   line (PLAN_BAD_PHASE), every referenced decision decided
-#   (PLAN_UNDECIDED); refused too while a phase is blocked (PHASE_BLOCKED)
+#   (PLAN_UNDECIDED), every `**Spec:**` citation one section of spec.md
+#   (PLAN_BAD_SPEC); refused too while a phase is blocked (PHASE_BLOCKED)
 #   or a restarted phase — pending with a recorded base — waits to run
 #   (RESTART_PENDING).
 #   A missing block file is NO_FILE. Frame: rc, phase, acceptance.
@@ -301,13 +318,21 @@
 #   the plan redone) or a decision is open (DECISION_OPEN), and a pending
 #   one with no recorded base while another pending phase has one
 #   (RESTART_PENDING: a restarted phase keeps its earlier base, so it
-#   runs before anything else commits). Arrives in the worktree through
+#   runs before anything else commits), and a pending one whose
+#   `**Spec:**` line cites a section spec.md no longer has, or has
+#   twice (PLAN_BAD_SPEC — it stays pending; an active phase is not
+#   checked, and resumes). Arrives in the worktree through
 #   `worktree-item --no-provision` (as open: provisioning is the caller's,
 #   after this verb, and never fatal), writes
 #   phases/P<n>/base — the worktree's HEAD — only when it holds no
 #   commit yet, so a re-start resumes against the same base, renders
 #   phases/P<n>/brief.md (the block without its State, Source, Commit,
-#   and Blocked on lines, then every referenced decision's entry) and
+#   and Blocked on lines; the paths of objective.md and spec.md; under
+#   `## Spec` each cited section as `### <path>` and its body — a whole
+#   section's `### ` points one level down — or `None.`, or for a
+#   citation that does not resolve the line `Not in spec.md — renamed
+#   or removed since the plan.`; then under `## Decisions` every
+#   referenced decision's entry) and
 #   phases/P<n>/worktree (the work tree the round engine guards), and
 #   only then marks the phase active. A pending phase's
 #   plan/notes/P<n>.md is copied to phases/P<n>/exploration.md when its
@@ -465,7 +490,7 @@
 #              NO_SESSION_ID ARCHIVED OWNED_ELSEWHERE CLAIM_BUSY
 #              NO_PLAN NO_FILE NO_PHASE NO_DECISION DECISION_OPEN
 #              PHASE_ACTIVE PHASE_STATE PHASE_BLOCKED PLAN_BAD_ID
-#              PLAN_BAD_PHASE PLAN_REWRITES_DONE PLAN_UNDECIDED
+#              PLAN_BAD_PHASE PLAN_REWRITES_DONE PLAN_UNDECIDED PLAN_BAD_SPEC
 #              PLAN_DROPS_WORK PLAN_BAD_ORDER RESTART_PENDING NOT_OWNER
 #              BAD_ROUNDS BAD_JSON
 #              NOT_LANDED WORKTREE_IN_USE WORKTREE_MISMATCH BRANCH_FOREIGN
@@ -1365,6 +1390,22 @@ obj_baseline_line() {
   fi
 }
 
+# obj_spec_line — the digest's spec line: how many design points
+# (`### ` headings under `## Design`) spec.md holds, or `missing`.
+obj_spec_line() {
+  local n
+  if [ ! -f "$obj_dir/spec.md" ]; then
+    printf 'missing'
+    return
+  fi
+  n="$(obj_spec_paths "$obj_dir/spec.md" | LC_ALL=C awk 'index($0, "Design › ") == 1 { n++ } END { print n + 0 }')"
+  case "$n" in
+    0) printf 'no design points' ;;
+    1) printf '1 design point' ;;
+    *) printf '%s design points' "$n" ;;
+  esac
+}
+
 obj_digest() { # <dir>
   local title outcome last
   obj_require_dir "$1"
@@ -1375,6 +1416,7 @@ obj_digest() { # <dir>
 
   printf '# %s\n' "$(obj_trunc "${title:-$(obj_slug_of "$obj_dir")}" 72)"
   printf 'Outcome: %s\n' "$(obj_trunc "${outcome:-not written yet}" 100)"
+  printf 'Spec: %s\n' "$(obj_spec_line)"
   printf 'State: %s\n' "$obj_state"
   printf 'Worktree: %s (%s)\n' "${obj_worktree:--}" "$(obj_tree_state "$obj_worktree")"
   printf 'Branch: %s\n' "${obj_branch:--}"
@@ -1441,16 +1483,112 @@ obj_headings() {
     }' "$1"
 }
 
+# ---- the spec's sections ----------------------------------------------------
+#
+# A section of spec.md is named by its heading path: `<## title>`, or
+# `<## title> › <### title>` for a point under it. Headings inside a
+# fenced block (a line starting ``` or ~~~ opens and closes one) are not
+# headings, and `####` and deeper belong to their point's body.
+
+# obj_spec_awk — awk functions shared by the readers below: norm(s), a
+# title trimmed, its runs of blanks collapsed; cite(s), a citation
+# normalized the same way, and its first separator, when that is ` > `,
+# read as ` › ` — the rest is the title, verbatim, so a title that
+# itself starts `> ` or `› ` is cited either way; fence(line), true inside a fenced block (call once
+# per line).
+# shellcheck disable=SC2016  # awk fields, not expansions
+obj_spec_awk='
+function norm(s) {
+  gsub(/[ \t\r]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s)
+  return s
+}
+function cite(s,    a, u) {
+  s = norm(s)
+  a = index(s, " > "); u = index(s, " › ")
+  if (a && (!u || a < u)) s = substr(s, 1, a - 1) " › " substr(s, a + 3)
+  return s
+}
+function fence(line) {
+  if (line ~ /^(```|~~~)/) { infence = !infence; return 1 }
+  return infence
+}'
+
+obj_spec_norm() { # <text> — one citation, normalized
+  printf '%s\n' "$1" | LC_ALL=C awk "$obj_spec_awk"'{ print cite($0) }'
+}
+
+# obj_spec_paths <file> — one normalized heading path per line, in file
+# order; nothing for a missing file.
+obj_spec_paths() {
+  [ -f "$1" ] || return 0
+  LC_ALL=C awk "$obj_spec_awk"'
+    fence($0) { next }
+    /^## / { section = norm(substr($0, 4)); if (section != "") print section; next }
+    /^### / { point = norm(substr($0, 5)); if (section != "" && point != "") print section " › " point }
+  ' "$1"
+}
+
+# obj_spec_body <file> <path> — the body of the first section with that
+# path: for a point, the lines after its `### ` heading up to the next
+# `## ` or `### ` heading; for a whole section, everything up to the next
+# `## ` heading, its points included. Leading and trailing blank lines
+# dropped.
+obj_spec_body() {
+  [ -f "$1" ] || return 0
+  OBJ_PATH="$2" LC_ALL=C awk "$obj_spec_awk"'
+    BEGIN { want = ENVIRON["OBJ_PATH"] }
+    {
+      if (!fence($0)) {
+        here = ""
+        if ($0 ~ /^## /) { section = norm(substr($0, 4)); here = section; deep = 0 }
+        else if ($0 ~ /^### /) { here = section " › " norm(substr($0, 5)); deep = 1 }
+        if (here != "") {
+          if (inside && !(whole && deep)) exit
+          if (!inside && !done && here == want) { inside = 1; done = 1; whole = !deep; next }
+        }
+      }
+      if (inside) { if (n || $0 ~ /[^ \t\r]/) { buf[++n] = $0; if ($0 ~ /[^ \t\r]/) last = n } }
+    }
+    END { for (i = 1; i <= last; i++) print buf[i] }
+  ' "$1"
+}
+
+# obj_spec_count <path> — how many sections of the objective's spec.md
+# have that path.
+obj_spec_count() {
+  obj_spec_paths "$obj_dir/spec.md" | OBJ_PATH="$1" LC_ALL=C awk '$0 == ENVIRON["OBJ_PATH"] { n++ } END { print n + 0 }'
+}
+
+# obj_check_spec <P> <citations> — every citation of the phase (column 9
+# of obj_phase_facts: `;`-separated, or `none`) names exactly one section
+# of spec.md, else PLAN_BAD_SPEC.
+obj_check_spec() {
+  local rest="$2" c n
+  [ "$rest" != none ] && [ -n "$rest" ] || return 0
+  while [ -n "$rest" ]; do
+    c="${rest%%;*}"
+    case "$rest" in *";"*) rest="${rest#*;}" ;; *) rest="" ;; esac
+    [ -n "$c" ] || continue
+    n="$(obj_spec_count "$c")"
+    [ "$n" -ne 0 ] || fail PLAN_BAD_SPEC "$1 cites spec section '$c', which spec.md does not have"
+    [ "$n" -eq 1 ] || fail PLAN_BAD_SPEC "$1 cites spec section '$c', which spec.md has $n times"
+  done
+}
+
 # obj_phase_facts <file> — one TSV row per phase entry, `-` for empty:
 #   id<TAB>state<TAB>source<TAB>decisions (space-separated D ids)
 #   <TAB>goal (1 when a non-empty Goal line)<TAB>acceptance lines<TAB>title
 #   <TAB>blocked (1 when a `**Blocked on:**` line)
+#   <TAB>spec (the first `**Spec:**` line's citations, each normalized,
+#   joined with `;`). This column alone is never `-` for empty: a line
+#   that is absent, empty, or `none` reads `none`, because any other
+#   value — a literal `-` too — is a citation, and must resolve.
 obj_phase_facts() {
   [ -f "$1" ] || return 0
-  LC_ALL=C awk '
+  LC_ALL=C awk "$obj_spec_awk"'
     function dash(s) { return s == "" ? "-" : s }
     function flush() {
-      if (id != "") print id "\t" dash(state) "\t" dash(source) "\t" dash(decs) "\t" goal "\t" acc "\t" dash(title) "\t" blocked
+      if (id != "") print id "\t" dash(state) "\t" dash(source) "\t" dash(decs) "\t" goal "\t" acc "\t" dash(title) "\t" blocked "\t" (spec == "" ? "none" : spec)
       id = ""
     }
     { gsub(/[\t\r]/, " ") }
@@ -1460,7 +1598,7 @@ obj_phase_facts() {
         rest = substr($0, 4)
         id = rest; sub(/ .*$/, "", id)
         title = rest; sub(/^[^ ]+ — /, "", title); sub(/ +$/, "", title)
-        state = source = decs = ""
+        state = source = decs = spec = ""
         goal = acc = inacc = blocked = 0
         split("", seen)
       }
@@ -1477,6 +1615,13 @@ obj_phase_facts() {
       else if (k == "Source") source = v
       else if (k == "Goal") goal = (v != "")
       else if (k == "Blocked on") blocked = 1
+      else if (k == "Spec") {
+        m = split(v, cites, ";")
+        for (j = 1; j <= m; j++) {
+          c = cite(cites[j])
+          if (c != "" && !(m == 1 && c == "none")) spec = spec (spec == "" ? "" : ";") c
+        }
+      }
       else if (k == "Decisions")
         while (match(v, /D[1-9][0-9]*/)) {
           decs = decs (decs == "" ? "" : " ") substr(v, RSTART, RLENGTH)
@@ -1575,11 +1720,11 @@ obj_check_decided() { # <phase> <space-separated D ids>
 
 # obj_check_new_phase <facts-row> [<sources>] — a phase about to be
 # installed: pending with no Blocked on line, a Goal, an acceptance line,
-# decided decisions, and (when given) one of those space-separated
-# Sources.
+# decided decisions, spec citations that resolve, and (when given) one
+# of those space-separated Sources.
 obj_check_new_phase() {
-  local id state source decs goal acc blocked
-  IFS="$obj_tab" read -r id state source decs goal acc _ blocked <<EOF
+  local id state source decs goal acc blocked spec
+  IFS="$obj_tab" read -r id state source decs goal acc _ blocked spec <<EOF
 $1
 EOF
   [ "$state" = pending ] || fail PLAN_BAD_PHASE "$id is '$state' — a new or rewritten phase is pending"
@@ -1589,6 +1734,7 @@ EOF
   [ "$goal" = 1 ] || fail PLAN_BAD_PHASE "$id has no **Goal:** line"
   [ "$acc" -ge 1 ] || fail PLAN_BAD_PHASE "$id has no acceptance line (\`- \` under **Acceptance:**)"
   [ "$decs" = - ] || obj_check_decided "$id" "$decs"
+  obj_check_spec "$id" "${spec:-none}"
 }
 
 # obj_set_phase <P> <state> [<key> <value>] — rewrites phases.md with the
@@ -1624,13 +1770,33 @@ obj_set_phase() {
 # without the State, Source, Commit, and Blocked on lines, then every
 # referenced decision's entry.
 obj_render_brief() {
-  local d decs block
+  local d decs block cites c body
   obj_block "$obj_dir/phases.md" "$1" | LC_ALL=C awk '
     NR == 1 { sub(/^## /, "# "); print; next }
     /^\*\*(State|Source|Commit|Blocked on):\*\*/ { next }
     { print }'
   # shellcheck disable=SC2016  # the backticks are markdown, not expansions
-  printf '\n**Objective:** `%s`\n\n## Decisions\n' "$obj_dir/objective.md"
+  printf '\n**Objective:** `%s`\n**Spec file:** `%s`\n\n## Spec\n' "$obj_dir/objective.md" "$obj_dir/spec.md"
+  cites="$(obj_phase_field "$1" 9)"
+  if [ "$cites" = none ] || [ -z "$cites" ]; then
+    printf '\nNone.\n'
+  fi
+  while [ -n "$cites" ] && [ "$cites" != none ]; do
+    c="${cites%%;*}"
+    case "$cites" in *";"*) cites="${cites#*;}" ;; *) cites="" ;; esac
+    [ -n "$c" ] || continue
+    printf '\n### %s\n' "$c"
+    if [ "$(obj_spec_count "$c")" -ne 1 ]; then
+      printf '\nNot in spec.md — renamed or removed since the plan.\n'
+      continue
+    fi
+    # A whole section's points sit one level under its own heading here.
+    body="$(obj_spec_body "$obj_dir/spec.md" "$c" | LC_ALL=C awk "$obj_spec_awk"'
+      !fence($0) && /^### / { sub(/^### /, "#### ") }
+      { print }')"
+    [ -z "$body" ] || printf '\n%s\n' "$body"
+  done
+  printf '\n## Decisions\n'
   decs="$(obj_phase_field "$1" 4)"
   if [ "$decs" = - ] || [ -z "$decs" ]; then
     printf '\nNone.\n'
@@ -1886,7 +2052,7 @@ obj_reviewer() {
 
 obj_plan_accept() { # <dir> [--check]
   local check=0 proposal heading id state on facts existing ids="$obj_nl" kept_ids="$obj_nl" next kept=0 unblocked=0 i=0 acc title
-  local listed=() reset=()
+  local listed=() reset=() uncited=() cited="" point u=0
   [ $# -eq 1 ] || { [ $# -eq 2 ] && [ "$2" = --check ]; } || fail BAD_ARGS "$objective_usage"
   [ $# -eq 2 ] && check=1
   obj_require_dir "$1"
@@ -1981,6 +2147,20 @@ EOF
 $(obj_phase_facts "$proposal")
 EOF
 
+  # The Design points no phase of the proposal cites, done phases
+  # included — reported, never refused. A phase citing `Design` whole
+  # cites every point.
+  cited="$(obj_phase_facts "$proposal" | cut -f9 | tr ';' '\n')"
+  while IFS= read -r point; do
+    [ -n "$point" ] || continue
+    printf '%s\n' "$cited" | OBJ_PATH="$point" LC_ALL=C awk '
+      $0 == "Design" || $0 == ENVIRON["OBJ_PATH"] { hit = 1 } END { exit !hit }' && continue
+    u=$((u + 1))
+    uncited+=("uncited.$u.b64=$(b64_encode_str "$point")")
+  done <<EOF
+$(obj_spec_paths "$obj_dir/spec.md" | LC_ALL=C awk 'index($0, "Design › ") == 1 && !seen[$0]++')
+EOF
+
   if [ "$check" -eq 0 ]; then
     for id in ${reset[@]+"${reset[@]}"}; do obj_supersede_rounds "$id"; done
     obj_write "$obj_dir/phases.md" <"$proposal"
@@ -1988,7 +2168,8 @@ EOF
     obj_refresh_blocked
   fi
   emit_frame rc=0 "accepted=$([ "$check" -eq 1 ] && printf no || printf yes)" "kept=$kept" "unblocked=$unblocked" \
-    "restarted=$(obj_join ${reset[@]+"${reset[@]}"})" "phases=$i" ${listed[@]+"${listed[@]}"}
+    "restarted=$(obj_join ${reset[@]+"${reset[@]}"})" "phases=$i" ${listed[@]+"${listed[@]}"} \
+    "uncited=$u" ${uncited[@]+"${uncited[@]}"}
 }
 
 # obj_check_drop <P> — a phase dropped from the plan after it was
@@ -2154,6 +2335,9 @@ obj_phase_start() { # <dir> <P>
       [ -z "$restarted" ] \
         || fail RESTART_PENDING "$restarted restarts from its earlier base and runs before $p — start $restarted first; nothing done"
     fi
+    # A citation spec.md no longer has stops a phase before it starts;
+    # an active one resumes, and its brief marks the section instead.
+    obj_check_spec "$p" "$(obj_phase_field "$p" 9)"
   fi
   pdir="$obj_dir/phases/$p"
   if [ -L "$obj_dir/phases" ] || [ -L "$pdir" ]; then

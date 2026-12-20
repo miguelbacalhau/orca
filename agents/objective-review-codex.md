@@ -33,7 +33,12 @@ Contract: the brief at {{BRIEF}} — read it from the file now. Its
 intent line says what the change is for; its acceptance lines are what
 it must do, and each is a hunt: an acceptance line the change does not
 meet, or that no test exercises, is a finding. Its scope line says
-where the change belongs.
+where the change belongs. A brief with a `## Spec` heading carries
+under it the sections of the objective's spec the change realizes: a
+change that contradicts one of them is a finding at the severity of an
+unmet acceptance line. `None.` there, or a section that reads `Not in
+spec.md — renamed or removed since the plan.`, is nothing to hold the
+change to.
 
 Convention reference: the checkout's committed convention files — any
 .claude/rules/*.md whose `paths:` frontmatter globs cover the changed

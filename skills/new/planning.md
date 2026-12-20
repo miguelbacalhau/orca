@@ -26,7 +26,7 @@ Worktree: <worktree>
 Output path: <dir>/plan/proposed.md
 ```
 
-Beside the proposal it writes `<dir>/plan/notes/P<n>.md` — exploration notes for the phases' implementers, which `phase-start` hands on; you never read them. Hold the agent id its spawn returns: Step 2's revise round continues this planner. It returns `{written, phases, reason}`. Hold `reason` for the confirmation. `written: false` → relay the reason: one that names an open decision, or a decided direction the code cannot support, goes back to the discussion — the user settles it, and this file runs again. Any other cause: spawn it once more; a second failure goes to the user.
+Beside the proposal it writes `<dir>/plan/notes/P<n>.md` — exploration notes for the phases' implementers, which `phase-start` hands on; you never read them. Hold the agent id its spawn returns: Step 2's revise round continues this planner. It returns `{written, phases, reason}`. Hold `reason` for the confirmation. `written: false` → relay the reason: one that names an open decision, or a decided direction or a spec point the code cannot support, goes back to the discussion — the user settles it, and this file runs again. Any other cause: spawn it once more; a second failure goes to the user.
 
 **The check.** Validate the proposal without installing it:
 
@@ -34,9 +34,9 @@ Beside the proposal it writes `<dir>/plan/notes/P<n>.md` — exploration notes f
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective plan-accept <dir> --check
 ```
 
-On success its frame lists the proposed phases: `phases`, and for each `i`, `phase.<i>.id`, `phase.<i>.title.b64`, and `phase.<i>.acceptance` (the acceptance-line count). Hold it for the confirmation. A typed `FAIL:`:
+On success its frame lists the proposed phases: `phases`, and for each `i`, `phase.<i>.id`, `phase.<i>.title.b64`, and `phase.<i>.acceptance` (the acceptance-line count); then `uncited`, and for each `i`, `uncited.<i>.b64` — a Design point of `spec.md` no phase of the proposal cites. Hold it for the confirmation. A typed `FAIL:`:
 
-- `PLAN_REWRITES_DONE`, `PLAN_BAD_ID`, `PLAN_BAD_PHASE`, `PLAN_UNDECIDED`, `PLAN_DROPS_WORK`, `PLAN_BAD_ORDER` — the proposal broke a rule. Spawn `orca:phases` once more, the held task message plus one line, `Check failure: <reason> — <detail>`, then check again. A second failure goes to the user with the reason and detail: back to the discussion, or stop.
+- `PLAN_REWRITES_DONE`, `PLAN_BAD_ID`, `PLAN_BAD_PHASE`, `PLAN_UNDECIDED`, `PLAN_BAD_SPEC`, `PLAN_DROPS_WORK`, `PLAN_BAD_ORDER` — the proposal broke a rule (`PLAN_BAD_SPEC`: a phase cites a section `spec.md` does not have, or has twice). Spawn `orca:phases` once more, the held task message plus one line, `Check failure: <reason> — <detail>`, then check again. A second failure goes to the user with the reason and detail: back to the discussion, or stop.
 - `DECISION_OPEN` — a decision is open: back to the discussion. `PHASE_ACTIVE` — a phase is mid-loop: planning waits until it is done or blocked; tell the user. Anything else (`NO_PLAN`, `ARCHIVED`, `BAD_DIR`, …) — relay it and stop.
 
 ## Step 2: Review
@@ -67,7 +67,7 @@ Findings: <dir>/plan/review-<n>.json
 
 It still holds its exploration, so the revision costs a fraction of the first plan. Only when that planner is gone — this pass skipped the planner, the session resumed mid-planning, or the continuation fails — spawn a fresh `orca:phases` with the held task message plus those two lines. Either way, wait for its result.
 
-Then the check again, with Step 1's handling. There is no re-review — the revision is final, and the user confirms it next. A revise spawn that returns `written: false` leaves the earlier proposal and its findings standing: say so at the confirmation. Medium/Low findings never trigger a revise round.
+Then the check again, with Step 1's handling. There is no re-review — the revision is final, and the user confirms it next. A revise spawn that returns `written: false` is read as Step 1 reads one: a reason naming an open decision, or a decided direction or a spec point the code cannot support, goes back to the discussion — the proposal is not confirmed, since its own planner says it cannot be built as the files stand. Any other `written: false` leaves the earlier proposal and its findings standing: say so at the confirmation. Medium/Low findings never trigger a revise round.
 
 ## Step 3: Confirm
 
@@ -82,6 +82,7 @@ Its frame: `total`, `shown`, `more`, and per finding `finding.<i>.severity` and 
 Show the user, in a few lines:
 
 - **The phases** from the held check frame, in order: id, title, acceptance-line count. Done phases, and blocked ones whose decision is still not decided, are not listed; the frame's `kept` counts them. A phase that was blocked on a decision since decided is listed with the rest, rewritten — the frame's `unblocked` counts those; name them as unblocked.
+- **In the spec, in no phase** — only when the check frame's `uncited` is above 0: those Design points (each `uncited.<i>.b64` decoded), listed under the phases. Not a failure; the user decides whether the plan is missing something or the point needs no work.
 - **The planner's `reason`** when it is not empty — pending work it dropped and why, a finding it rebutted, a gap it noticed outside the plan.
 - **The review:** the reviewer, `total` and `criticalHigh`, whether the revise round ran, and the summary's severities and titles (`more` counted) — or that it failed open, with the reason, or that the revision died and the findings stand.
 - The full proposal is at `<dir>/plan/proposed.md`. Read one phase entry from it only when the user asks about that phase (`sed` on its heading), never the whole file.

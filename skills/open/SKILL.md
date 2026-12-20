@@ -52,7 +52,7 @@ Hold the reviewer values from the object, as that file says. Provisioning waits 
 bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh objective digest <dir>
 ```
 
-At most 40 lines: the title and one-line outcome, the derived `State:`, the worktree and whether it is dirty, the decision counts with the open ones listed, one line per phase, the active phase's last action, the open follow-ups by count, and the last report entry's heading. Show the user the gist in a few lines — where the objective stands and what comes next — and route.
+At most 40 lines: the title and one-line outcome, the `Spec:` line (how many design points `spec.md` holds, `no design points`, or `missing` for an objective this open could not give a spec), the derived `State:`, the worktree and whether it is dirty, the decision counts with the open ones listed, one line per phase, the active phase's last action, the open follow-ups by count, and the last report entry's heading. Show the user the gist in a few lines — where the objective stands and what comes next — and route.
 
 ## Step 4: Route by state
 

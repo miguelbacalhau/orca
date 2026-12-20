@@ -13,7 +13,11 @@ The user is stepping away and wants this session's objective to keep moving with
 
 - **Pick what you would have recommended.** Every ask the loop names — the plan confirmation, the implementer's questions, a disputed finding, a stall, a red check that will not go green, a failed final verification — gets your own ruling. Lean narrow: the option that delivers the objective's idea with the least new work, never one that widens it.
 - **Record it as the Rulings say**, the `rounds record` and the decided `decisions.md` entry (through `objective decision-add`), with a `**Why:**` that says it was decided unattended and why. These are the list the user reads at the end.
+- **The plan confirmation is recorded after the install.** `plan-accept` refuses a proposal older than `decisions.md` (`SPEC_CHANGED`), so run it first and add the confirmation's decided entry once it succeeds. A `SPEC_CHANGED` it returns is a fresh planning pass, as the gate says, not a stop.
 - **Never "decide later"** and never end a turn on a question. A stall you would continue, continue — a `cap` or `grew` stall whose findings are new is progress; a finding that keeps coming back with no progress (`reappeared`, again and again), commit anyway (the report marks it unverified).
+- **A closed fork is decided as any ask is.** Where an instruction would put an AskUserQuestion to the user, pick the option you would have recommended and record it the same way.
+- **No interview is started unattended.** `/orca:interview` questions the user about the spec, and there is no one to answer: the spec stands as its files have it.
+- **A spike runs only when `<args>` ask for it.** Otherwise an assumption that wants testing is listed at the close as a spike worth running, and the pass goes on without it.
 - **Open decisions in the discussion**, if any remain, are settled the same way and the plan goes ahead. An answer that would grow the objective beyond its idea is not yours to give: leave it out of this pass (`deferred`) and list it.
 
 ## Deferring what cannot run

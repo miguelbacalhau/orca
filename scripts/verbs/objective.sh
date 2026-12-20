@@ -53,6 +53,16 @@
 #                  `**Options:**`, `**Decision:**`, `**Why:**`
 #                  (`**Evidence:**` and `**Extends:**` lines are the
 #                  discussion's, never read here)
+#   spec-cited     `P<n><TAB><id>` per pending or blocked phase: what
+#                  the spec sections it cites said when its plan was
+#                  accepted (plan-accept writes every row, phase-add its
+#                  own, each installed together with phases.md) —
+#                  phase-start and the digest compare against it; a
+#                  record that cannot be read, or lacks a phase's row,
+#                  reads as changed
+#   spec-verified  spec.md's hash as the last verify-done saw it: a
+#                  spec that changed since makes the final verification
+#                  stale (state `verify`)
 #   spikes/S<n>.md   one per spike: `# S<n> — <the question's first
 #                  line>`, then `**State:**` (running | done |
 #                  abandoned), `**Commit:**`, `**Timebox:**`,
@@ -249,7 +259,10 @@
 #   latest done ones, at most 13 in file order, the rest counted by
 #   state), the active phase's last action, the final verification on
 #   record (or none), the baseline (`none`, or `<n> known red at base —
-#   B1, B2`), the spikes (`none`, the count, or `3 (running: S3)`),
+#   B1, B2`), the spec (its design points by count, then ` — changed
+#   under P2, P3: replan` naming the pending and blocked phases whose
+#   cited sections changed since the plan was accepted),
+#   the spikes (`none`, the count, or `3 (running: S3)`),
 #   open follow-ups by count, and the last report
 #   entry's heading. Titles are
 #   truncated to 60 bytes; nothing is quoted from a body.
@@ -294,6 +307,12 @@
 #   The next id is one past the highest of phases.md's and the
 #   phases/P<n>/ directories', so an id that ever held state is never
 #   given again.
+#   Before any of those, with --check too: spec.md, decisions.md, or
+#   objective.md newer than plan/proposed.md is SPEC_CHANGED — the
+#   proposal was written, and reviewed, against files that have changed
+#   since, and is planned again. On install phases.md and spec-cited go
+#   in together: a record that cannot be staged installs nothing, and
+#   the proposal is removed only once both are in.
 #   Pending phases, and blocked ones whose decision is now decided, may
 #   be rewritten (same id, pending, no Blocked on line), reordered, or
 #   dropped. On install, every unblocked phase the proposal keeps starts
@@ -325,7 +344,8 @@
 #   (PLAN_BAD_SPEC); refused too while a phase is blocked (PHASE_BLOCKED)
 #   or a restarted phase — pending with a recorded base — waits to run
 #   (RESTART_PENDING).
-#   A missing block file is NO_FILE. Frame: rc, phase, acceptance.
+#   A missing block file is NO_FILE. The new phase's row is added to
+#   spec-cited, the other rows kept. Frame: rc, phase, acceptance.
 #
 # phase-start — pending|active -> active. Refused for a done or blocked
 #   phase (PHASE_STATE), an unknown one (NO_PHASE), while another phase
@@ -337,7 +357,10 @@
 #   runs before anything else commits), and a pending one whose
 #   `**Spec:**` line cites a section spec.md no longer has, or has
 #   twice (PLAN_BAD_SPEC — it stays pending; an active phase is not
-#   checked, and resumes). Arrives in the worktree through
+#   checked, and resumes), and a pending one whose cited sections read
+#   differently from when its plan was accepted (SPEC_CHANGED — it
+#   stays pending until a plan is accepted again; a phase with no
+#   spec-cited row, from before the record existed, is not judged). Arrives in the worktree through
 #   `worktree-item --no-provision` (as open: provisioning is the caller's,
 #   after this verb, and never fatal), writes
 #   phases/P<n>/base — the worktree's HEAD — only when it holds no
@@ -416,7 +439,9 @@
 #
 # verify-done — records the final verification of the branch tip, run
 #   once every phase is done (not so: PHASE_STATE; no phase at all:
-#   NO_PHASE): report.md's `**Final verification:**` line set to
+#   NO_PHASE), and spec.md's hash in spec-verified, so a spec that
+#   changes afterwards makes the verification stale (state `verify`,
+#   never `idle`): report.md's `**Final verification:**` line set to
 #   `pass after <P> (<sha, 7>)` or `fail after <P> (<sha, 7>) — <why>`,
 #   <P> the last phase, <sha> the branch tip (GIT_ERROR when it cannot
 #   be read). A fail needs <why> (BAD_ARGS), appends
@@ -574,7 +599,7 @@
 #              NO_SESSION_ID ARCHIVED OWNED_ELSEWHERE CLAIM_BUSY
 #              NO_PLAN NO_FILE NO_PHASE NO_DECISION DECISION_OPEN
 #              PHASE_ACTIVE PHASE_STATE PHASE_BLOCKED PLAN_BAD_ID
-#              PLAN_BAD_PHASE PLAN_REWRITES_DONE PLAN_UNDECIDED PLAN_BAD_SPEC
+#              PLAN_BAD_PHASE PLAN_REWRITES_DONE PLAN_UNDECIDED PLAN_BAD_SPEC SPEC_CHANGED
 #              PLAN_DROPS_WORK PLAN_BAD_ORDER RESTART_PENDING NOT_OWNER
 #              BAD_ROUNDS BAD_JSON
 #              NOT_LANDED WORKTREE_IN_USE WORKTREE_MISMATCH BRANCH_FOREIGN
@@ -773,12 +798,22 @@ EOF
   obj_derive_state "$dir"
 }
 
-# obj_verified — the final verification on record covers the last phase:
+# obj_verified <dir> — the final verification on record covers the last phase:
 # report.md's `**Final verification:** <pass|fail> after <P> (<sha>)`
-# names obj_last_id. A phase added since makes it stale.
+# names obj_last_id. A phase added since makes it stale, and so does a
+# spec.md that changed since (spec-verified).
 obj_verified() {
+  local rec="$1/spec-verified" now
   [[ $obj_verification =~ ^(pass|fail)\ after\ (P[1-9][0-9]*)( |$) ]] || return 1
-  [ "${BASH_REMATCH[2]}" = "$obj_last_id" ]
+  [ "${BASH_REMATCH[2]}" = "$obj_last_id" ] || return 1
+  # ... and the spec it judged: spec-verified holds spec.md's hash as
+  # verify-done saw it. No such file is a verification from before the
+  # record existed, and stands; one that cannot be read, or a spec that
+  # hashes differently, makes the verification stale.
+  [ -e "$rec" ] || [ -L "$rec" ] || return 0
+  [ -f "$rec" ] && [ ! -L "$rec" ] && [ -f "$1/spec.md" ] || return 1
+  now="$(git hash-object "$1/spec.md" 2>/dev/null)" && [ -n "$now" ] || return 1
+  [ "$(head -1 "$rec" 2>/dev/null)" = "$now" ]
 }
 
 # obj_marker <dir> — the archive marker: `archived` once an archive
@@ -832,7 +867,7 @@ obj_derive_state() { # <dir> — sets obj_state; the first rule that holds
     obj_state=ready
   elif obj_landed; then
     obj_state=landed
-  elif ! obj_verified; then
+  elif ! obj_verified "$dir"; then
     obj_state=verify
   else
     obj_state=idle
@@ -1189,6 +1224,9 @@ obj_ensure_spec() {
   tail="$(printf '%s' "$orig" | obj_legacy_tail)" || fail WRITE_ERROR "could not read $md — nothing written"
   if [ -z "$tail" ]; then
     printf '%s' "$obj_spec_skeleton" | obj_write "$spec" || exit 1
+    # The move is not a change of intent: both files keep objective.md's
+    # time, so a proposal written before it is not made stale by it.
+    touch -r "$md" "$spec" 2>/dev/null || true
     obj_spec_made=created
   else
     head="$(printf '%s' "$orig" | obj_legacy_head)" && [ -n "$head" ] \
@@ -1208,7 +1246,9 @@ obj_ensure_spec() {
       rm -f "$tmp" 2>/dev/null
       fail WRITE_ERROR "$md changed while its sections were being moved to spec.md — nothing moved; run it again"
     fi
+    touch -r "$md" "$tmp" 2>/dev/null || true
     printf '%s\n' "$head" | obj_write "$md" || exit 1
+    touch -r "$tmp" "$md" 2>/dev/null || true
     mv "$tmp" "$spec" 2>/dev/null || fail WRITE_ERROR "could not rename $tmp to $spec"
     obj_spec_made=migrated
   fi
@@ -1478,7 +1518,7 @@ obj_baseline_line() {
 # obj_spec_line — the digest's spec line: how many design points
 # (`### ` headings under `## Design`) spec.md holds, or `missing`.
 obj_spec_line() {
-  local n
+  local n changed
   if [ ! -f "$obj_dir/spec.md" ]; then
     printf 'missing'
     return
@@ -1489,6 +1529,9 @@ obj_spec_line() {
     1) printf '1 design point' ;;
     *) printf '%s design points' "$n" ;;
   esac
+  obj_spec_changed
+  changed="$(printf '%s' "$obj_changed" | tr '\n' ' ')"
+  [ -z "$changed" ] || printf ' — changed under %s: replan' "$(printf '%s' "${changed% }" | sed 's/ /, /g')"
 }
 
 obj_digest() { # <dir>
@@ -1659,6 +1702,123 @@ obj_check_spec() {
     [ "$n" -ne 0 ] || fail PLAN_BAD_SPEC "$1 cites spec section '$c', which spec.md does not have"
     [ "$n" -eq 1 ] || fail PLAN_BAD_SPEC "$1 cites spec section '$c', which spec.md has $n times"
   done
+}
+
+# obj_spec_cited_id <citations> — one id for what the cited sections of
+# spec.md say now: a hash over each citation and its body, in the order
+# cited. `none` (or empty) has an id too. Exit 1, nothing printed, when
+# the hash cannot be made.
+obj_spec_cited_id() {
+  local rest="$1" c id
+  id="$({
+    while [ -n "$rest" ] && [ "$rest" != none ]; do
+      c="${rest%%;*}"
+      # Leading parentheses: bash 3.2 misreads a bare `)` inside $( ).
+      case "$rest" in (*";"*) rest="${rest#*;}" ;; (*) rest="" ;; esac
+      [ -n "$c" ] || continue
+      printf '### %s\n' "$c"
+      obj_spec_body "$obj_dir/spec.md" "$c"
+    done
+  } | git hash-object --stdin 2>/dev/null)" || return 1
+  [[ $id =~ ^[0-9a-f]{40,64}$ ]] || return 1
+  printf '%s' "$id"
+}
+
+# obj_spec_changed — sets obj_changed to the pending and blocked phases
+# whose cited sections no longer read as they did when the plan was
+# accepted, one id per line. The record is spec-cited (`P<n><TAB><id>`
+# per phase, written by plan-accept and phase-add). No spec-cited at all
+# is a plan from before the record existed: nothing is judged. One that
+# is there but cannot be read, a phase without a well-formed row in it,
+# and a hash that cannot be made all count as changed — the gate fails
+# closed, and the next accepted plan writes the record again.
+obj_spec_changed() {
+  local rec="$obj_dir/spec-cited" id state cites want now readable=1
+  obj_changed=""
+  [ -e "$rec" ] || [ -L "$rec" ] || return 0
+  [ -f "$rec" ] && [ ! -L "$rec" ] && [ -r "$rec" ] || readable=0
+  while IFS="$obj_tab" read -r id state _ _ _ _ _ _ cites; do
+    case "$state" in pending | blocked) ;; *) continue ;; esac
+    want=""
+    [ "$readable" -eq 0 ] \
+      || want="$(LC_ALL=C awk -F '\t' -v p="$id" '$1 == p { v = $2 } END { print v }' "$rec" 2>/dev/null)" || want=""
+    if [[ $want =~ ^[0-9a-f]{40,64}$ ]] && now="$(obj_spec_cited_id "$cites")" && [ "$want" = "$now" ]; then
+      continue
+    fi
+    obj_changed="$obj_changed${obj_changed:+$obj_nl}$id"
+  done <<EOF
+$(obj_phase_facts "$obj_dir/phases.md")
+EOF
+  return 0
+}
+
+# obj_spec_rows <phases-file> [<P> <citations>] — sets obj_rows to the
+# next spec-cited: with one argument a row for every pending or blocked
+# phase of <phases-file> (a plan being accepted against the spec as it
+# reads now); with three, the rows on file kept and <P>'s row set (a
+# phase added beside a standing plan). GIT_ERROR when a hash cannot be
+# made; WRITE_ERROR for a record on file that cannot be read.
+obj_spec_rows() {
+  local rec="$obj_dir/spec-cited" id state cites hash
+  obj_rows=""
+  if [ $# -eq 3 ]; then
+    if [ -e "$rec" ] || [ -L "$rec" ]; then
+      [ -f "$rec" ] && [ ! -L "$rec" ] \
+        || fail WRITE_ERROR "$rec is a symlink or not a regular file — nothing written"
+      obj_rows="$(LC_ALL=C awk -F '\t' -v p="$2" '$1 != p' "$rec" 2>/dev/null)" \
+        || fail WRITE_ERROR "could not read $rec — nothing written"
+    fi
+    hash="$(obj_spec_cited_id "$3")" || fail GIT_ERROR "could not hash the spec sections $2 cites — nothing written"
+    obj_rows="$obj_rows${obj_rows:+$obj_nl}$2$obj_tab$hash"
+    return 0
+  fi
+  while IFS="$obj_tab" read -r id state _ _ _ _ _ _ cites; do
+    case "$state" in pending | blocked) ;; *) continue ;; esac
+    hash="$(obj_spec_cited_id "$cites")" || fail GIT_ERROR "could not hash the spec sections $id cites — nothing written"
+    obj_rows="$obj_rows${obj_rows:+$obj_nl}$id$obj_tab$hash"
+  done <<EOF
+$(obj_phase_facts "$1")
+EOF
+  return 0
+}
+
+# obj_stage <target> — stdin written to a temp file beside <target>,
+# which is not touched; sets obj_staged to the temp's path. WRITE_ERROR
+# (nothing written) for a target that is a symlink or not a regular
+# file. Never at the end of a pipe: the caller reads obj_staged.
+obj_stage() {
+  local target="$1"
+  if [ -L "$target" ] || { [ -e "$target" ] && [ ! -f "$target" ]; }; then
+    fail WRITE_ERROR "$target is a symlink or not a regular file — nothing written"
+  fi
+  obj_staged="$(mktemp "$(dirname "$target")/.obj.XXXXXX" 2>/dev/null)" \
+    || fail WRITE_ERROR "could not create a temp file beside $target"
+  if ! cat >"$obj_staged" 2>/dev/null; then
+    rm -f "$obj_staged" 2>/dev/null
+    fail WRITE_ERROR "could not write $target"
+  fi
+}
+
+# obj_install_plan <phases-temp> — phases.md and spec-cited installed as
+# one: obj_rows staged beside spec-cited first, so a record that cannot
+# be written installs nothing; then both renamed, phases.md first.
+obj_install_plan() {
+  local phases_tmp="$1" rec="$obj_dir/spec-cited"
+  if [ -L "$rec" ] || { [ -e "$rec" ] && [ ! -f "$rec" ]; }; then
+    rm -f "$phases_tmp" 2>/dev/null
+    fail WRITE_ERROR "$rec is a symlink or not a regular file — nothing installed"
+  fi
+  if ! obj_staged="$(mktemp "$obj_dir/.obj.XXXXXX" 2>/dev/null)" \
+    || ! { [ -z "$obj_rows" ] || printf '%s\n' "$obj_rows"; } >"$obj_staged" 2>/dev/null; then
+    rm -f "$phases_tmp" "$obj_staged" 2>/dev/null
+    fail WRITE_ERROR "could not stage $rec — nothing installed"
+  fi
+  if ! mv -f "$phases_tmp" "$obj_dir/phases.md" 2>/dev/null; then
+    rm -f "$phases_tmp" "$obj_staged" 2>/dev/null
+    fail WRITE_ERROR "could not install $obj_dir/phases.md — nothing installed"
+  fi
+  mv -f "$obj_staged" "$rec" 2>/dev/null \
+    || fail WRITE_ERROR "installed phases.md but could not install $rec — run the verb's plan again"
 }
 
 # obj_phase_facts <file> — one TSV row per phase entry, `-` for empty:
@@ -2149,6 +2309,12 @@ obj_plan_accept() { # <dir> [--check]
   [ -f "$proposal" ] && [ ! -L "$proposal" ] || fail NO_PLAN "$proposal is missing or not a regular file — the planner writes it"
   obj_require_no_open
   obj_require_no_active
+  # The proposal is of the files as they stood when it was written: one
+  # of them changed since means it is planned, and reviewed, again.
+  for id in spec.md decisions.md objective.md; do
+    [ ! "$obj_dir/$id" -nt "$proposal" ] \
+      || fail SPEC_CHANGED "$id changed since plan/proposed.md was written — the proposal is of the files as they were; plan again (the planning gate, a new pass); nothing installed"
+  done
 
   existing="$obj_nl$(printf '%s\n' "$obj_phases" | cut -f1)$obj_nl"
   next=$(($(obj_max_phase) + 1))
@@ -2249,7 +2415,11 @@ EOF
 
   if [ "$check" -eq 0 ]; then
     for id in ${reset[@]+"${reset[@]}"}; do obj_supersede_rounds "$id"; done
-    obj_write "$obj_dir/phases.md" <"$proposal"
+    # The plan was made against the spec as it reads now: its record and
+    # phases.md go in together, and the proposal stays until both are in.
+    obj_spec_rows "$proposal"
+    obj_stage "$obj_dir/phases.md" <"$proposal"
+    obj_install_plan "$obj_staged"
     rm -f "$proposal" 2>/dev/null || fail WRITE_ERROR "installed phases.md but could not remove $proposal"
     obj_refresh_blocked
   fi
@@ -2357,7 +2527,13 @@ obj_phase_add() { # <dir> <block-file>
   block="$(obj_block "$file" "$id")"
   block="## $want — ${block#"## $id — "}"
   current="$(cat "$obj_dir/phases.md" 2>/dev/null)"
-  printf '%s\n\n%s\n' "${current:-# Phases}" "$block" | obj_write "$obj_dir/phases.md" || exit 1
+  obj_spec_rows "" "$want" "$(printf '%s' "$facts" | cut -f9)"
+  obj_stage "$obj_dir/phases.md" <<EOF
+${current:-# Phases}
+
+$block
+EOF
+  obj_install_plan "$obj_staged"
   emit_frame rc=0 "phase=$want" "acceptance=$(printf '%s' "$facts" | cut -f6)"
 }
 
@@ -2424,6 +2600,13 @@ obj_phase_start() { # <dir> <P>
     # A citation spec.md no longer has stops a phase before it starts;
     # an active one resumes, and its brief marks the section instead.
     obj_check_spec "$p" "$(obj_phase_field "$p" 9)"
+    # Nor does a phase start on sections that changed since its plan
+    # was accepted: its acceptance lines were written for the old text.
+    obj_spec_changed
+    case "$obj_nl$obj_changed$obj_nl" in
+      *"$obj_nl$p$obj_nl"*)
+        fail SPEC_CHANGED "the spec sections $p cites changed since the plan was accepted — replan (the planning gate) before it starts; nothing done" ;;
+    esac
   fi
   pdir="$obj_dir/phases/$p"
   if [ -L "$obj_dir/phases" ] || [ -L "$pdir" ]; then
@@ -2565,7 +2748,7 @@ obj_phase_block() { # <dir> <P> <D>
 }
 
 obj_verify_done() { # <dir> pass|fail [<why>]
-  local result="$2" why="${3:-}" tip short line current state_line="" history="" final=verified restored=no
+  local result="$2" why="${3:-}" tip short line current state_line="" history="" final=verified restored=no spec_id
   case "$result" in
     pass) [ -z "$why" ] || fail BAD_ARGS "a pass takes no reason — $objective_usage" ;;
     fail) [ -n "$why" ] || fail BAD_ARGS "a fail names what failed — $objective_usage" ;;
@@ -2599,7 +2782,12 @@ obj_verify_done() { # <dir> pass|fail [<why>]
       fi ;;
   esac
   [ "$result" = pass ] || obj_taint final verify-fail "$tip"
+  spec_id="$(git hash-object "$obj_dir/spec.md" 2>/dev/null)" && [ -n "$spec_id" ] \
+    || fail GIT_ERROR "could not hash $obj_dir/spec.md — nothing written"
   obj_write_report "" "" "$(obj_blocked_body)" "" "$state_line" "$line" "$history"
+  # Written last: a failure here leaves the old hash, and the
+  # verification reads stale, never as covering a spec it did not judge.
+  printf '%s\n' "$spec_id" | obj_write "$obj_dir/spec-verified" || exit 1
   emit_frame rc=0 "result=$result" "phase=$obj_last_id" "tip=$tip" \
     "deliverable_state=$final" "restored=$restored" "report=$obj_dir/report.md"
 }

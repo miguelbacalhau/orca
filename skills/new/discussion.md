@@ -1,6 +1,6 @@
 # Orca: objective — the discussion
 
-This file is read by `/orca:new` once its research returns, and by `/orca:open` when an objective's state routes to the discussion. The discussion is where an objective's intent gets captured — unhurried, adversarial about scope, free to span as many rounds and sessions as the idea needs. Its product is three files in the objective directory `<dir>`: `objective.md` — the title over the idea — `spec.md` — the outcome, the non-goals, the constraints, the design — and `decisions.md` — one entry per question the discussion raises, written the moment it is settled, and written `open` while it is not. There is no single document at the end: each answer lands as it is given, so a discussion that stops mid-way leaves the files saying exactly where it stopped.
+This file is read by `/orca:new` once its research returns, by `/orca:open` when an objective's state routes to the discussion, and again whenever the conversation comes back to an objective's intent — after a spike, a council, an interview, a small change, a phase the loop blocked. The discussion is where the session stands while an objective's intent is unsettled: unhurried, adversarial about scope, free to span as many rounds and sessions as the idea needs, and returned to at any time. It is not a mode. While it runs the session may read code, walk the user through it, and take any action listed under Actions below; none of them ends it. The files are the only memory: what the conversation settles is in them, and nothing a later turn needs lives only in the conversation. Its product is three files in the objective directory `<dir>`: `objective.md` — the title over the idea — `spec.md` — the outcome, the non-goals, the constraints, the design — and `decisions.md` — one entry per question the discussion raises, written the moment it is settled, and written `open` while it is not. There is no single document at the end: each answer lands as it is given, so a discussion that stops mid-way leaves the files saying exactly where it stopped.
 
 The files hold intent and design at decision grade. A design point belongs in `spec.md`'s `## Design` when it was discussed or spiked, or when changing it later would change user-visible behavior or need discussing again: the approach, data shapes, interfaces that cross components (CLI flags, file formats, hook contracts), error and edge-case behavior, where the change lives. The planner (`orca:phases`) keeps the rest — file lists, ordering, phase cuts, internal helpers, and any sub-design the spec is silent on — and still explores the code itself; it builds within the spec and never overrides it. An empty `## Design` is fine: then the design is the planner's. Good questions come from friction between the idea and the code as it is, so `/orca:new` researches first and asks from that picture.
 
@@ -92,12 +92,12 @@ Then ask about the single most load-bearing unknown. The research is the questio
 - **Decision questions** — "the decision log says X was chosen deliberately — does this idea overturn that?" An overturned project decision becomes a D-entry here, never an edit to the log.
 - **Unknown questions** — what neither the idea nor the code decides; every one settled here is one the planner and the implementers will not have to guess at.
 
-## Pacing — hard form constraints, not suggestions
+## Pacing
 
-- At most 2–3 open-ended questions per round, each grounded in the previous answer. The discussion is multi-round by design; it ends when the files state the intent with no gaps and the user has nothing to add, not when a topic list is exhausted.
-- Never batch the coverage topics into one round. The list below is coverage to have reached *by the end*; administering it as a form is exactly the failure this discussion is designed against.
-- **AskUserQuestion is banned.** Its canned options turn an open discussion into multiple choice, and a decision's options are the discussion's to find, not a menu's.
-- Depth proportional to what's missing: a rich idea gets the reflection plus a couple of sharp questions; a one-liner gets the full multi-round discussion. Never re-ask what the idea or the files already answer.
+- Two or three open questions a round, each grounded in the last answer. The discussion is multi-round by design; it is done when the files state the intent with no gaps and the user has nothing to add, not when a topic list is exhausted.
+- No topic list administered as a form. The list below is coverage to have reached *by the end*; batching it into one round is exactly the failure this discussion is designed against.
+- **AskUserQuestion is not used for open direction questions.** A direction's options are the discussion's to find, and canned ones turn it into multiple choice. It is for the closed forks the interview raises (`/orca:interview`): a question the spec has already narrowed to two to four concrete options.
+- Depth in proportion to what is missing: a rich idea gets the reflection plus a couple of sharp questions; a one-liner gets the full multi-round discussion. Never re-ask what the idea or the files already answer.
 
 Coverage to reach by the end — through conversation, not as a checklist:
 
@@ -109,15 +109,40 @@ Coverage to reach by the end — through conversation, not as a checklist:
 
 Push back throughout. Play devil's advocate on scope (the user's own widenings included), hunt for unstated non-goals, and use the research to make ambiguities concrete: a named tension the user must resolve beats a generic "any non-goals?" every time.
 
+## Actions
+
+Each of these is available whenever its verb allows it, whatever the objective's state, and each returns to the discussion:
+
+| Action | When it helps | What decides it is legal |
+|---|---|---|
+| `/orca:spike` | a question needs evidence, not opinion | `spike-start` (any state but archived) |
+| `/orca:council` | a judgment call worth other models' opinions | nothing — it is read-only |
+| research again | the conversation moved to code the first report did not cover | nothing — it is read-only |
+| `/orca:interview` | a spec draft exists and may have gaps | `objective current`; not while a phase is active |
+| `/orca:loop` | a small change the user wants now | `phase-add` (`DECISION_OPEN`, `PHASE_ACTIVE`, `PHASE_BLOCKED`) |
+| go | the files meet the quality bar | the hand-off's `open:0` check |
+
+- **Invoke the skills through the Skill tool** — `orca:spike`, `orca:council`, `orca:interview`, `orca:loop` — when the user asks for one, or when the conversation reaches what its row names; each skill says when it runs at once and when it proposes itself first.
+- **Research again** is the `research.workflow.js` call of `/orca:new`'s Step 2, with a narrower prompt: the objective's worktree as the repository, the idea, and the one area or question the conversation reached. Its report is as disposable as the first.
+- **A refusal from a verb is relayed as what stands in the way, never worked around.** `phase-add` refusing `DECISION_OPEN` means a decision is still open: say which, and go on with the discussion.
+- **A result is written into the files like any answer.** A spike's verdict or a council's view settles nothing by itself: what the user takes from it becomes a decided entry (a spike with its `**Evidence:**` line) and, where it fixes the design, a `## Design` point. `/orca:loop` adds its own phase and may add a Design point for it; it never changes a point already there — a small change that needs one changed is this discussion's to settle first.
+- **Changing the spec under a plan.** Once phases exist, a change to a section a pending or blocked phase cites, or a renamed point, means a replan before the loop goes on. That is recorded by the verbs, not remembered: `phase-start` refuses such a phase (`SPEC_CHANGED`; `PLAN_BAD_SPEC` for a heading that is gone) and the digest's `Spec:` line reads `changed under P2: replan` until the planning gate has run again. Say so when the change is made, in one line. A phase the loop blocked on a contract-changing ruling waits on its `open` entry here — settle that entry in place, under its id — and the pending and blocked phases are replanned once it is decided.
+- **While a phase is active** (the digest's `State: active`), the sections it cites are its contract and are not edited from the discussion: what they leave open is the loop's to rule on (`${CLAUDE_PLUGIN_ROOT}/skills/new/loop.md`, Rulings), which blocks the phase first when the contract must change. Sections it does not cite, and new decisions, are written from the discussion as always. `/orca:interview` is not available until the phase is done or blocked: it walks the whole spec, cited sections included, and refuses at its gate.
+- **Changing the spec once everything is verified.** A final verification covers the spec it judged. Any edit to `spec.md` afterwards makes it stale — the state reads `verify`, not `idle`, until the verification has run again — so say so when an idle objective's spec is changed.
+
 ## The quality bar
 
 The planner must be able to act on the files without guessing. Every tension and unknown the research surfaced inside the idea appears either *settled* — a decided entry, a constraint, or a non-goal — or *explicitly left* — an `open` entry still to discuss, or a `deferred` one the user chose to leave out. One beside the idea is a non-goal. Nothing is left silent. No Design point is tentative: one still in question is an `open` entry, not a spec line. The files carry reasoning, not just conclusions: a non-goal with its why survives contact with an autonomous implementer; a bare bullet invites reinterpretation.
 
 ## Ending
 
-The discussion ends when the user says go, or when they stop. Either way, return to the skill that loaded this file — it checks that no decision is open before planning, and tells a user who stops how to pick the objective up again. Do not read the files back first: the planning gate shows the user the plan built from them, and that is the one confirmation.
+The user says go, stops, or simply does something else; the files already say where things stand, so nothing is wrapped up and nothing is read back.
 
-**Offer the start; don't wait to be told.** The moment the files meet the quality bar — no decision `open`, nothing the research raised left silent — say so in one line and ask once whether to start planning. Ask it in prose, never with AskUserQuestion. The offer carries the scope check. List the entries that extend the idea:
+- **Go** → the hand-off of `${CLAUDE_PLUGIN_ROOT}/skills/new/provision.md`: it confirms no decision is open, then planning, then the loop. The planning gate shows the user the plan built from the files, and that is the one confirmation.
+- **Stop** → tell them in one line that the objective stays where its files leave it and `/orca:open <slug>` picks it up from any session.
+- **Something else** — an action above, a question about the code, another task → do it. The discussion is still there to come back to.
+
+**Offer the start; don't wait to be told.** The moment the files meet the quality bar — no decision `open`, nothing the research raised left silent — say so in one line and ask once whether to start planning, in prose. When `## Design` holds points nobody has stress-tested, name `/orca:interview` in the same line as the other way forward. The offer carries the scope check. List the entries that extend the idea:
 
 ```bash
 awk '/^## D/{h=$0} /^\*\*Extends:\*\*/{sub(/^\*\*Extends:\*\* */, ""); print h " — " $0}' <dir>/decisions.md

@@ -72,14 +72,14 @@ Wait for it before the discussion opens — its report is what the opening refle
 
 ## Step 3: Discuss
 
-Once research has returned, read `${CLAUDE_PLUGIN_ROOT}/skills/new/discussion.md` and follow it, with the research report in hand. It covers the reflection, the pacing, and how `spec.md` and `decisions.md` are written — entry by entry as the discussion settles them, never as one document at the end.
+Once research has returned, read `${CLAUDE_PLUGIN_ROOT}/skills/new/discussion.md` and follow it, with the research report in hand. It covers the reflection, the pacing, the actions the session may take from it — a spike, a council, more research, the spec interview, a small change — and how `spec.md` and `decisions.md` are written: entry by entry as the discussion settles them, never as one document at the end.
+
+The discussion is where the session stays until the user says go or stops. An action taken from it returns to it; nothing else moves the objective on.
 
 ## Step 4: Hand off
 
-The discussion ends one of two ways:
-
 - **The user says go** — once no decision is open, the discussion offers the start itself, and a yes is the go. Hand off as `${CLAUDE_PLUGIN_ROOT}/skills/new/provision.md` says, in the same turn: confirm no decision is open, then planning, then the loop.
-- **The user stops** — nothing to do: the files already say where the discussion is. Tell them the objective stays `discussing` and `/orca:open <slug>` picks it up from any session.
+- **The user stops** — nothing to do: the files already say where the discussion is. Tell them in one line that the objective stays where its files leave it and `/orca:open <slug>` picks it up from any session — never a state by name: an action taken from the discussion may have moved it.
 
 ## Guidelines
 

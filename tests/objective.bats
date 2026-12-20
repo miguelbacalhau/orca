@@ -687,7 +687,7 @@ release_lock() { git -C "$R/main" update-ref -d "$(lock_ref)"; wait "$BPID" || t
   printf '# Phases\n' >"$P"
   block "$P" P1 pending 'Store, decided' 'D1, D2'
   run orca objective plan-accept "$D"
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ] || { echo "$output" >&2; return 1; }
   run orca objective idle "$D"
   assert_fail_reason RESTART_PENDING
   [[ "$output" == *'P1 restarts from its earlier base'* ]] || return 1
@@ -2157,6 +2157,221 @@ One file, \`limits.toml\`.
   grep -qx 'A 422 with a JSON body.' "$pd/brief.md"
   run orca rounds next "$pd"
   [ "$(frame_value action)" = review ] && [ "$(frame_value round)" = 2 ]
+}
+
+# spec_line_is <line> — the digest in $output has exactly this Spec line.
+spec_line_is() {
+  [ "$(printf '%s\n' "$output" | grep '^Spec: ')" = "$1" ] || { printf '%s\n' "$output" | grep '^Spec: ' >&2; return 1; }
+}
+
+@test "SPEC_CHANGED: a pending phase whose cited section changed since plan-accept does not start, the digest says so, and a new plan-accept clears it" {
+  planning_spec
+  proposal_phase P1 'Errors' 'Design › Errors'
+  proposal_phase P2 'Storage' 'Design › Storage'
+  proposal_phase P3 'Nothing cited'
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  [ "$(cut -f1 "$D/spec-cited" | tr '\n' ' ')" = 'P1 P2 P3 ' ]
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 3 design points'
+  # a point no phase cites changes: nothing to replan
+  sed -i.bak 's/^One file, `limits.toml`\.$/One file, `rates.toml`./' "$D/spec.md"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 3 design points'
+  # the body of a cited point changes, its heading kept
+  sed -i.bak 's/^A 429 with a JSON body\.$/A 503 with a JSON body./' "$D/spec.md"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 3 design points — changed under P1: replan'
+  run orca objective phase-start "$D" P1
+  assert_fail_reason SPEC_CHANGED
+  ! grep -q '^\*\*State:\*\* active' "$D/phases.md" || return 1
+  [ ! -e "$D/phases/P1" ]
+  [ ! -e "$R/orca-alpha" ]
+  # a new point alone leaves the standing phases as they were
+  printf '\n### Retries\n\nNone.\n' >>"$D/spec.md"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 4 design points — changed under P1: replan'
+  # a phase added beside the plan records its own row and keeps the others
+  printf '## P1 — Retry\n**State:** pending\n**Source:** loop\n**Decisions:** D1\n**Spec:** Design › Retries\n**Goal:** g\n**Acceptance:**\n- a\n' >"$BATS_TEST_TMPDIR/block"
+  run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/block"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value phase)" = P4 ]
+  [ "$(cut -f1 "$D/spec-cited" | tr '\n' ' ')" = 'P1 P2 P3 P4 ' ]
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 4 design points — changed under P1: replan'
+  # the plan accepted again, against the spec as it now reads
+  cp "$D/phases.md" "$D/plan/proposed.md"
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 4 design points'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  grep -qx 'A 503 with a JSON body.' "$D/phases/P1/brief.md"
+  # the active phase resumes whatever the spec does; the next pending one is held
+  sed -i.bak 's/^A 503 with a JSON body\.$/A 503, no body./; s/^In memory\.$/On disk./' "$D/spec.md"
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  [ "$(frame_value started)" = no ]
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 4 design points — changed under P2: replan'
+}
+
+@test "SPEC_CHANGED: a whole-section citation changes when a point is added under it; a phase with no record is not judged" {
+  planning_spec
+  proposal_phase P1 'All of it' 'Design'
+  proposal_phase P2 'Outcome' 'Outcome'
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  printf '\n### Retries\n\nNone.\n' >>"$D/spec.md"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 4 design points — changed under P1: replan'
+  run orca objective phase-start "$D" P1
+  assert_fail_reason SPEC_CHANGED
+  # a plan from before the record existed runs as it always did
+  rm "$D/spec-cited"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 4 design points'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+}
+
+@test "plan-accept: a proposal older than spec.md, decisions.md, or objective.md is SPEC_CHANGED, with --check too; nothing installed" {
+  planning_spec
+  proposal_phase P1 'Errors' 'Design › Errors'
+  cp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  local f
+  for f in spec.md decisions.md objective.md; do
+    touch -t 202001010000 "$D/plan/proposed.md" "$D/spec.md" "$D/decisions.md" "$D/objective.md"
+    touch -t 202001010005 "$D/$f"
+    run orca objective plan-accept "$D" --check
+    assert_fail_reason SPEC_CHANGED
+    [[ "$output" == *"$f changed since"* ]] || return 1
+    run orca objective plan-accept "$D"
+    assert_fail_reason SPEC_CHANGED
+    cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+    [ -f "$D/plan/proposed.md" ]
+    [ ! -e "$D/spec-cited" ]
+  done
+  # a body edit between the check and the acceptance
+  touch -t 202001010010 "$D/plan/proposed.md"
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  sed -i.bak 's/^A 429 with a JSON body\.$/A 503 with a JSON body./' "$D/spec.md"
+  run orca objective plan-accept "$D"
+  assert_fail_reason SPEC_CHANGED
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  # planned again: a proposal written after the change goes in
+  touch "$D/plan/proposed.md"
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  [ "$(cut -f1 "$D/spec-cited")" = P1 ]
+}
+
+@test "plan-accept and phase-add: a spec-cited that cannot be written, or a hash that cannot be made, installs nothing" {
+  planning_spec
+  proposal_phase P1 'Errors' 'Design › Errors'
+  cp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  cp "$D/plan/proposed.md" "$BATS_TEST_TMPDIR/proposal"
+  mkdir "$D/spec-cited"
+  run orca objective plan-accept "$D"
+  assert_fail_reason WRITE_ERROR
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  cmp "$D/plan/proposed.md" "$BATS_TEST_TMPDIR/proposal"
+  [ -z "$(find "$D" -maxdepth 1 -name '.obj.*')" ]
+  rmdir "$D/spec-cited"
+  # git cannot hash
+  local real bin="$BATS_TEST_TMPDIR/bin"
+  real="$(command -v git)"
+  mkdir "$bin"
+  printf '#!/bin/bash\ncase " $* " in *" hash-object --stdin "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$bin/git"
+  chmod +x "$bin/git"
+  PATH="$bin:$PATH" run orca objective plan-accept "$D"
+  assert_fail_reason GIT_ERROR
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  cmp "$D/plan/proposed.md" "$BATS_TEST_TMPDIR/proposal"
+  [ ! -e "$D/spec-cited" ]
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  # phase-add: the same, and a retry adds the phase once
+  cp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  cp "$D/spec-cited" "$BATS_TEST_TMPDIR/cited"
+  printf '## P1 — More\n**State:** pending\n**Source:** loop\n**Decisions:** D1\n**Spec:** Design › Storage\n**Goal:** g\n**Acceptance:**\n- a\n' >"$BATS_TEST_TMPDIR/block"
+  PATH="$bin:$PATH" run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/block"
+  assert_fail_reason GIT_ERROR
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  mv "$D/spec-cited" "$BATS_TEST_TMPDIR/real-cited"
+  ln -s "$BATS_TEST_TMPDIR/real-cited" "$D/spec-cited"
+  run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/block"
+  assert_fail_reason WRITE_ERROR
+  cmp "$D/phases.md" "$BATS_TEST_TMPDIR/phases.before"
+  cmp "$BATS_TEST_TMPDIR/real-cited" "$BATS_TEST_TMPDIR/cited"
+  [ -z "$(find "$D" -maxdepth 1 -name '.obj.*')" ]
+  rm "$D/spec-cited"
+  mv "$BATS_TEST_TMPDIR/real-cited" "$D/spec-cited"
+  run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/block"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^## P2 — More$' "$D/phases.md")" = 1 ]
+  [ "$(cut -f1 "$D/spec-cited" | tr '\n' ' ')" = 'P1 P2 ' ]
+}
+
+@test "SPEC_CHANGED fails closed: an unreadable record, a missing or malformed row, and a failing hash all hold the phase" {
+  planning_spec
+  proposal_phase P1 'Errors' 'Design › Errors'
+  proposal_phase P2 'Storage' 'Design › Storage'
+  run orca objective plan-accept "$D"
+  [ "$status" -eq 0 ]
+  cp "$D/spec-cited" "$BATS_TEST_TMPDIR/cited"
+  # P2's row gone, P1's not a hash
+  printf 'P1\tnot-a-hash\n' >"$D/spec-cited"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 3 design points — changed under P1, P2: replan'
+  run orca objective phase-start "$D" P2
+  assert_fail_reason SPEC_CHANGED
+  # the record is there but is not a file
+  rm "$D/spec-cited"
+  mkdir "$D/spec-cited"
+  run orca objective digest "$D"
+  spec_line_is 'Spec: 3 design points — changed under P1, P2: replan'
+  run orca objective phase-start "$D" P1
+  assert_fail_reason SPEC_CHANGED
+  rmdir "$D/spec-cited"
+  cp "$BATS_TEST_TMPDIR/cited" "$D/spec-cited"
+  # the hash cannot be made
+  local real bin="$BATS_TEST_TMPDIR/bin"
+  real="$(command -v git)"
+  mkdir "$bin"
+  printf '#!/bin/bash\ncase " $* " in *" hash-object --stdin "*) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$bin/git"
+  chmod +x "$bin/git"
+  PATH="$bin:$PATH" run orca objective phase-start "$D" P1
+  assert_fail_reason SPEC_CHANGED
+  ! grep -q '^\*\*State:\*\* active' "$D/phases.md" || return 1
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+}
+
+@test "verify-done binds the verification to the spec: spec.md edited afterwards makes it stale; one from before the record stands" {
+  active_objective
+  two_rounds P1
+  run orca objective phase-done "$D" P1 main
+  [ "$status" -eq 0 ]
+  state_is verify
+  run orca objective verify-done "$D" pass
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/spec-verified")" = "$(git hash-object "$D/spec.md")" ]
+  state_is idle
+  # the spec changes with no phase added: the verification no longer covers it
+  printf '\n### New point\n\nSomething else.\n' >>"$D/spec.md"
+  state_is verify
+  run orca objective verify-done "$D" pass
+  [ "$status" -eq 0 ]
+  state_is idle
+  # a record that cannot be read is stale too; none at all is a verification from before it
+  rm "$D/spec-verified"
+  mkdir "$D/spec-verified"
+  state_is verify
+  rmdir "$D/spec-verified"
+  state_is idle
 }
 
 @test "digest: the Spec line counts design points, or says none or missing" {

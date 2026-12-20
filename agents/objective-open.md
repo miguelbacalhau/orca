@@ -67,7 +67,7 @@ Then run the open as below.
 cd "<repository>" && bash "<plugin-root>/scripts/orca.sh" objective open "<dir>"
 ```
 
-The verb claims the objective for the session (your shell carries the session's id) and arrives in its worktree; a claim whose session has ended it takes over by itself (`claim=stolen`). From its frame take `claim`, `worktree`, `branch`, `base`, and `arrival`. A typed `FAIL:` (`NO_SESSION_ID`, `OWNED_ELSEWHERE`, `ARCHIVED`, `CLAIM_BUSY`, `WORKTREE_FAILED`, `WORKTREE_MISMATCH`, `BRANCH_FOREIGN`, …) ends here with `status: open_failed`. Never re-run the open.
+The verb claims the objective for the session (your shell carries the session's id) and arrives in its worktree; a claim whose session has ended it takes over by itself (`claim=stolen`). From its frame take `claim`, `worktree`, `branch`, `base`, and `arrival`. A typed `FAIL:` (`NO_SESSION_ID`, `OWNED_ELSEWHERE`, `ARCHIVED`, `CLAIM_BUSY`, `WRITE_ERROR`, `SPEC_INTERRUPTED`, `WORKTREE_FAILED`, `WORKTREE_MISMATCH`, `BRANCH_FOREIGN`, …) ends here with `status: open_failed`. Never re-run the open.
 
 ## The reviewer check
 
@@ -87,7 +87,7 @@ Ignore the preflight's exit status. Derive:
 
 ## Discipline
 
-You never edit or write a file yourself. The verbs write what they write. You never read `objective.md`, `decisions.md`, `.orca/config`, `.orca/setup`, or any log. You never provision, never run `phase-start` or any other objective verb, and never retry beyond the two `new` retries above.
+You never edit or write a file yourself. The verbs write what they write. You never read `objective.md`, `spec.md`, `decisions.md`, `.orca/config`, `.orca/setup`, or any log. You never provision, never run `phase-start` or any other objective verb, and never retry beyond the two `new` retries above.
 
 ## Return
 

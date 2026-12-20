@@ -10,7 +10,7 @@ You hold, from the skill that loaded this file: the objective directory `<dir>`,
 
 **The pass number** `<n>` names this pass's review artifact, `<dir>/plan/review-<n>.json`: one more than the highest `n` already in `<dir>/plan/` (`ls`), 1 when there is none. Hold it for the whole pass; a revise round is part of the same pass.
 
-**Where to start.** When `<dir>/plan/proposed.md` already exists — a pass that stopped before the confirmation — and neither `<dir>/decisions.md` nor `<dir>/objective.md` is newer than it (`[ <dir>/decisions.md -nt <dir>/plan/proposed.md ] || [ <dir>/objective.md -nt <dir>/plan/proposed.md ]` fails), the proposal still reflects the objective and its decisions: skip the planner and start at the check in Step 1, reviewing it as a new pass. Otherwise — a decision, the outcome, a non-goal, or a constraint changed since — start at Step 1.
+**Where to start.** When `<dir>/plan/proposed.md` already exists — a pass that stopped before the confirmation — and none of `<dir>/decisions.md`, `<dir>/spec.md`, and `<dir>/objective.md` is newer than it (`[ <dir>/decisions.md -nt <dir>/plan/proposed.md ] || [ <dir>/spec.md -nt <dir>/plan/proposed.md ] || [ <dir>/objective.md -nt <dir>/plan/proposed.md ]` fails), the proposal still reflects the objective, its spec, and its decisions: skip the planner and start at the check in Step 1, reviewing it as a new pass. Otherwise — a decision, the outcome, a non-goal, or a constraint changed since — start at Step 1.
 
 ## Step 1: Plan
 
@@ -19,6 +19,7 @@ Spawn one `orca:phases` agent. Its task message — hold it, every re-spawn belo
 ```text
 Objective directory: <dir>
 Objective: <dir>/objective.md
+Spec: <dir>/spec.md
 Decisions: <dir>/decisions.md
 Phases: <dir>/phases.md
 Worktree: <worktree>
@@ -94,7 +95,7 @@ Ask once: **run this plan?**
   ```
 
   Success → return to the skill that loaded this file; the loop runs next. The verb also rewrites `report.md`'s `## Blocked` to the phases still blocked. A typed `FAIL:` here means something changed since the check: handle it as Step 1's check failure does.
-- **Changes** → back to the discussion. Every change the user wants — a phase split, a dropped piece, a different order, a new direction — is written as a decision in `decisions.md` (new, or a revised one), because the planner reads files, not the conversation. Then this file runs again from Step 1, as a new pass.
+- **Changes** → back to the discussion. Every change the user wants — a phase split, a dropped piece, a different order, a new direction — is written into `spec.md` and, when it was a choice, as a decision in `decisions.md` (new, or a revised one), because the planner reads files, not the conversation. Then this file runs again from Step 1, as a new pass.
 - **Not now** → stop. The proposal stays; the objective lists as `planning`, and `/orca:open` returns here.
 
 ## Guidelines

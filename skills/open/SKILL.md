@@ -9,7 +9,7 @@ disable-model-invocation: true
 
 An objective keeps every piece of its state in files under `<repo-root>/.orca/objectives/<YYYYMMDD-HHMMSS>-<slug>/`, so any session can carry it forward. This skill picks one, claims it for this session, and continues it from where its files say it stands — the discussion, the planning gate, or the phase loop.
 
-**Minimal context.** The objective's bounded digest is this session's whole starting context. Never read `objective.md`, `decisions.md`, `phases.md`, `report.md`, or any phase directory here: read one decision, phase, or follow-up entry only when the conversation turns to it (`sed` on its heading or id — `sed -n '/^## D3 — /,/^## /p' <dir>/decisions.md`, `grep -F -- '- F4 · ' <dir>/report.md` — never the file), and pass paths, not contents, to every agent. The instructions are split the same way: the discussion, planning, and loop live in `${CLAUDE_PLUGIN_ROOT}/skills/new/{provision,discussion,planning,loop}.md`, each read only when the routed state needs it.
+**Minimal context.** The objective's bounded digest is this session's whole starting context. Never read `objective.md`, `spec.md`, `decisions.md`, `phases.md`, `report.md`, or any phase directory here: read one decision, phase, or follow-up entry only when the conversation turns to it (`sed` on its heading or id — `sed -n '/^## D3 — /,/^## /p' <dir>/decisions.md`, `grep -F -- '- F4 · ' <dir>/report.md` — never the file), and pass paths, not contents, to every agent. The instructions are split the same way: the discussion, planning, and loop live in `${CLAUDE_PLUGIN_ROOT}/skills/new/{provision,discussion,planning,loop}.md`, each read only when the routed state needs it.
 
 You keep what needs the conversation and run the read-only objective verbs (`list`, `digest`) yourself. The open and the reviewer check run in `orca:objective-open`, and provisioning in `orca:provision`. Every spawn runs in the background: wait for its notification, and never fabricate a result. Shell calls go through `bash ${CLAUDE_PLUGIN_ROOT}/scripts/orca.sh` with your own Bash tool — the work loop's verb hook plays no part, so this skill needs no bypass mode.
 
@@ -38,8 +38,9 @@ Read `${CLAUDE_PLUGIN_ROOT}/skills/new/provision.md`. When the chosen line's own
 - `OWNED_ELSEWHERE` → another live session claimed it since the list: say which, and stop.
 - `ARCHIVED` → restore it first with `/orca:archive --undo <slug>`, and stop.
 - `NO_SESSION_ID` → this session has no id to claim with: relay it, and stop.
+- `WRITE_ERROR` or `SPEC_INTERRUPTED` → the objective's `spec.md` could not be written or moved out of `objective.md` (the detail names the file in the way, and for `SPEC_INTERRUPTED` the repair by hand, which never deletes the only copy of the sections): relay the reason and the whole detail, and stop. Nothing is discussed, planned, or run until an open succeeds — the spec is what all three write or read.
 
-Any other is a worktree failure: the claim stands, and that file's rule holds. On `status: ok` with `claim: stolen`, say in one line that the objective's earlier session had ended and this session took its claim over.
+`WORKTREE_FAILED`, `WORKTREE_MISMATCH`, and `BRANCH_FOREIGN` are worktree failures: the claim stands, and that file's rule holds. Any other reason (`CLAIM_BUSY`, `GIT_ERROR`, `BAD_DIR`, …) stops too, as that file says: relay it. On `status: ok` with `claim: stolen`, say in one line that the objective's earlier session had ended and this session took its claim over.
 
 On `status: ok`, stand in the worktree as that file says, before the digest and before anything else is spawned; a move that fails or is declined stops the skill there.
 
@@ -75,5 +76,5 @@ A user who stops anywhere needs nothing from you: the files already say where th
 
 - The digest is the starting context. Reading an objective's files whole — even "just to check" — is exactly what this skill exists to avoid; read the one entry the conversation needs.
 - Never take a live session's claim. A claim whose session has ended (`stale`) is free: the open takes it without asking.
-- You never edit code and never touch the worktree: the session may stand in it, and still edits nothing there. `objective.md` and `decisions.md`, through the discussion and the loop's rulings, are the only files this skill writes.
+- You never edit code and never touch the worktree: the session may stand in it, and still edits nothing there. `objective.md`, `spec.md`, and `decisions.md`, through the discussion and the loop's rulings, are the only files this skill writes.
 - Never read `.orca/config`, `.orca/setup`, or a setup log into the conversation; the provision agent reports them, and `/orca:doctor` owns fixing them.

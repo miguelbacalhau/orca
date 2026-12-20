@@ -1,6 +1,6 @@
 # Orca: objective — the discussion
 
-This file is read by `/orca:new` once its research returns, and by `/orca:open` when an objective's state routes to the discussion. The discussion is where an objective's intent gets captured — unhurried, adversarial about scope, free to span as many rounds and sessions as the idea needs. Its product is two files in the objective directory `<dir>`: `objective.md` — the outcome, the non-goals, the constraints — and `decisions.md` — one entry per question the discussion raises, written the moment it is settled, and written `open` while it is not. There is no single document at the end: each answer lands as it is given, so a discussion that stops mid-way leaves the files saying exactly where it stopped.
+This file is read by `/orca:new` once its research returns, and by `/orca:open` when an objective's state routes to the discussion. The discussion is where an objective's intent gets captured — unhurried, adversarial about scope, free to span as many rounds and sessions as the idea needs. Its product is three files in the objective directory `<dir>`: `objective.md` — the title over the idea — `spec.md` — the outcome, the non-goals, the constraints — and `decisions.md` — one entry per question the discussion raises, written the moment it is settled, and written `open` while it is not. There is no single document at the end: each answer lands as it is given, so a discussion that stops mid-way leaves the files saying exactly where it stopped.
 
 The files are *what and why* — human intent, including the direction choices the discussion settles. They are not *how it maps onto the codebase*: phases, interfaces, and file ownership belong to the planner (`orca:phases`), which grounds them in its own exploration. A breakdown written here would be a guess. The discussion is not forbidden from knowing the system — the opposite: good questions come from friction between the idea and the code as it is, so `/orca:new` researches first and asks from that picture.
 
@@ -9,8 +9,12 @@ The files are *what and why* — human intent, including the direction choices t
 **`objective.md`.** Its header lines — `**Base:**`, `**Base commit:**`, `**Branch:**`, `**Worktree:**` — belong to the verbs: never edit them. Write only:
 
 - `# <title>` — the first line starts as the slug; replace it with a short human title once the idea has one.
-- `## Idea` — the user's idea verbatim, written by `objective new` when the objective is created; leave it as it is.
-- `## Outcome` — what exists when this is done that does not exist now. **The first line is a one-sentence outcome** (it is the line `/orca:open`'s digest shows); one or two paragraphs may follow.
+
+`## Idea` is the user's idea verbatim, written by `objective new` when the objective is created; leave it as it is.
+
+**`spec.md`.** `# Spec`, then fixed `## ` headings in a fixed order; write under them:
+
+- `## Outcome` — what exists when this is done that does not exist now. **The first line is a one-sentence outcome** (it is the line of `spec.md` that `/orca:open`'s digest shows); one or two paragraphs may follow.
 - `## Non-goals` — bullets of explicitly excluded scope, each with its why where one was discussed.
 - `## Constraints` — bullets: code it must integrate with, compatibility or performance expectations, bounds on scope — each with its why.
 
@@ -49,7 +53,7 @@ EOF
 
 To settle or change an entry, read only that entry (`sed -n '/^## D3 — /,/^## D/p'` on its heading — never the whole file, which grows with the objective) and edit it in place. A decided entry that a done phase realizes is history: a change of mind about it is a new entry whose `**Why:**` names the one it overturns.
 
-**What is a decision and what is not.** A question with options the user chose between — a direction, an overturned project decision, an unknown neither the idea nor the code settles — is a D-entry. The outcome, a non-goal, or a constraint the user simply states goes into `objective.md`. When in doubt, a choice between named alternatives is a decision; a fact about the goal is not.
+**What is a decision and what is not.** A question with options the user chose between — a direction, an overturned project decision, an unknown neither the idea nor the code settles — is a D-entry. The outcome, a non-goal, or a constraint the user simply states goes into `spec.md`. When in doubt, a choice between named alternatives is a decision; a fact about the goal is not.
 
 **What never lands in the files:** the research report, or anything quoted from it, and anything about *how* — phases, work items, interfaces, file lists. Whatever mattered in the research lands as the user's answer to a question it raised.
 
@@ -58,7 +62,7 @@ To settle or change an entry, read only that entry (`sed -n '/^## D3 — /,/^## 
 **The idea is the scope.** `## Idea` is what the user asked for. The discussion sharpens it; it does not grow it. Weigh everything the discussion touches against the idea:
 
 - **Inside the idea** — a direction, an unknown, or a tension the idea meets on the way to its outcome. Discuss it.
-- **Beside the idea** — something the research noticed nearby: a pre-existing bug, an inconsistent neighbour, stale docs, a cleanup the change would make easy. That is not a question. Write it into `## Non-goals` (`not fixed here: <it> — outside the idea`) and name it in one line, so the user can pull it in. It becomes a D-entry only when the outcome cannot be delivered without it; then it is inside, and the entry's `**Why:**` says why the outcome needs it.
+- **Beside the idea** — something the research noticed nearby: a pre-existing bug, an inconsistent neighbour, stale docs, a cleanup the change would make easy. That is not a question. Write it into `spec.md`'s `## Non-goals` (`not fixed here: <it> — outside the idea`) and name it in one line, so the user can pull it in. It becomes a D-entry only when the outcome cannot be delivered without it; then it is inside, and the entry's `**Why:**` says why the outcome needs it.
 - **Beyond the idea** — an answer, the user's or one you are about to recommend, that widens the outcome: a pivot, another surface, a second problem, an item an earlier answer left out. Before recording it, say so in one line — what the idea asked for, what this adds — and offer the split first: its own `/orca:new`, with this objective kept to the idea. The user decides. A widening the user takes in is a decided entry with an `**Extends:**` line, and the outcome is rewritten to include it.
 
 **Lean narrow.** Recommend the option that delivers the idea with the least new work, unless the idea itself needs more. "We are touching it anyway", "polishing what will be replaced is wasted", and "so the docs ship with it" are reasons to name an extension, not to recommend one. Never offer back what the user already left out: a `deferred` entry, a non-goal, a follow-up they passed on.

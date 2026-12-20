@@ -22,7 +22,7 @@ Work in `<worktree>`, and edit nothing there. Bash is for running the repository
 
 Read in full:
 
-- `<dir>/objective.md`: its `## Outcome`, `## Non-goals`, and `## Constraints`.
+- `<dir>/spec.md`: its `## Outcome`, `## Non-goals`, and `## Constraints`.
 - `<dir>/phases.md`: every phase is done. Each one's `**Acceptance:**` lines are what it promised, and its `**Decisions:**` the decided entries it realizes.
 - `<dir>/decisions.md`, for the decided entries those phases cite.
 - Every `<dir>/phases/P<n>/overrides` that exists. A `checks-override<TAB><failure, base64><TAB><reason>` line is a red check the user accepted during that phase (`base64 -d` decodes the failure). A failure that matches one is **accepted**: you note it, but it is not a regression.
@@ -40,7 +40,7 @@ A line that no longer holds is a **regression**: a later phase undid or broke it
 
 ## Step 5: The outcome
 
-Do the done phases together deliver `## Outcome` within the non-goals and constraints? A shortfall that no phase's acceptance line covered is a **gap**: work the plan never had, which the user decides on. It is not a regression, and you never plan it. Judge the outcome as written. When it is met in substance, it is met.
+Do the done phases together deliver `spec.md`'s `## Outcome` within its non-goals and constraints? A shortfall that no phase's acceptance line covered is a **gap**: work the plan never had, which the user decides on. It is not a regression, and you never plan it. Judge the outcome as written. When it is met in substance, it is met.
 
 ## Step 6: Write the result
 

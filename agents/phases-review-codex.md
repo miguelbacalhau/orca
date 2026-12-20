@@ -23,9 +23,9 @@ decision, or the codebase in at least one place; an approval that
 finds nothing is the failure mode. Distrust exactly the parts that
 look obviously fine.
 
-Ground truth: the objective at {{DIR}}/objective.md (idea, outcome,
-non-goals, constraints) and the decisions at {{DIR}}/decisions.md —
-the user's settled intent. {{DIR}}/phases.md is the plan the user
+Ground truth: the objective — {{DIR}}/objective.md (the idea) and
+{{DIR}}/spec.md (outcome, non-goals, constraints) — and the decisions
+at {{DIR}}/decisions.md — the user's settled intent. {{DIR}}/phases.md is the plan the user
 confirmed so far. The subject: the proposal at {{DIR}}/plan/proposed.md
 — one agent's proposal for the whole next phases file, with done and
 blocked phases copied and new or rewritten pending phases in it. The
@@ -35,8 +35,8 @@ the codebase is what its HEAD holds — uncommitted changes there are
 not part of it. You are the first reader to hold the objective, the
 decisions, the plan, and the code together.
 
-Cite or drop: every finding must cite either an objective.md line or a
-decision entry (D<n>) the plan contradicts, or a codebase fact — a
+Cite or drop: every finding must cite either an objective.md or
+spec.md line or a decision entry (D<n>) the plan contradicts, or a codebase fact — a
 file, symbol, or structure — that refutes the plan. Taste is not a
 finding. The objective is ground truth: a disagreement with it has no
 standing, and decided decisions are settled — do not relitigate them.
@@ -45,7 +45,7 @@ themselves.
 
 Hunt for, exhaustively — and nothing else:
 1. Unasked work: a phase, or part of one, that no decision and not the
-   outcome asks for — including anything the objective's non-goals
+   outcome asks for — including anything the spec's non-goals
    exclude, and work that rides along with a decision without the
    decision naming it (a neighbouring file, doc, or cleanup it does
    not mention). The idea (objective.md's ## Idea section) is the
@@ -92,6 +92,14 @@ An empty findings array is a legitimate clean pass.
 
 ## Run the review
 
+**First, the contract files.** Codex reviews against five files, and a review run without one of them is a review of nothing. Before anything else, check them yourself:
+
+```bash
+for f in objective.md spec.md decisions.md phases.md plan/proposed.md; do [ -f "<dir>/$f" ] && [ -r "<dir>/$f" ] || echo "unreadable: $f"; done
+```
+
+Any `unreadable:` line → do not write the prompt and do not run Codex: return `written: false` with the reason `<file> is missing or unreadable` (for `spec.md`: `spec.md is missing — re-open the objective`).
+
 Codex is a CLI, not a tool call: the orca dispatcher drives it. Two steps.
 
 **1. Write the prompt to a file.** `Write` the composed prompt — exactly as composed, nothing added, nothing dropped — to the **prompt path**: your artifact path with its `.json` suffix replaced by `.prompt.md` (`<dir>/plan/review-<n>.prompt.md`). A multi-KB prompt full of quotes and backticks cannot survive argv quoting intact, so it travels as a file; landing it beside the artifact also leaves exactly what Codex was asked in the objective's files. When the prompt path already exists, `Write` refuses to overwrite a path you have not read this session: `Read` it first, then write.
@@ -128,4 +136,4 @@ If the runs are exhausted without `status=ok`, return `written: false` with a on
 2. **Count what is there.** `total` is the length of the `findings` array. `criticalHigh` counts every finding whose `severity`, matched case-insensitively, is **not** recognizably `medium` or `low` — an unrecognized or missing severity counts toward `criticalHigh`, so schema drift gates the revise round loudly instead of slipping past it. Count the array; never estimate, never round, never trust a summary line inside the payload over the array itself.
 3. **Return** as your final message one JSON object and nothing else: `{"written": true, "total": <n>, "criticalHigh": <n>, "reason": ""}`.
 
-Failure discipline, absolute: on any failure anywhere above, return `{"written": false, "total": 0, "criticalHigh": 0, "reason": "<one line>"}`, and never write to the artifact path yourself — not prose, not an error note, not a "repaired" payload. That path belongs to the verb. A missing artifact is a retryable failure, a corrupt one is a silent lie.
+Failure discipline, absolute: on any failure anywhere above — the objective, spec, decisions, phases, or proposal unreadable included — return `{"written": false, "total": 0, "criticalHigh": 0, "reason": "<one line>"}`, and never write to the artifact path yourself — not prose, not an error note, not a "repaired" payload. That path belongs to the verb. A missing artifact is a retryable failure, a corrupt one is a silent lie.

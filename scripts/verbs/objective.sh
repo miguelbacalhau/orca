@@ -32,9 +32,15 @@
 #
 #   objective.md   `# <title>`, then the header lines `**Base:**`,
 #                  `**Base commit:**`, `**Branch:**`, `**Worktree:**`
-#                  (values in backticks), then `## Idea`, `## Outcome`,
-#                  `## Non-goals`, `## Constraints`. The outcome's first
-#                  line is the one the digest shows.
+#                  (values in backticks), then `## Idea`.
+#   spec.md        `# Spec`, then `## Outcome`, `## Non-goals`,
+#                  `## Constraints`, `## Design`, in that order. The
+#                  first non-blank line under `## Outcome` is the one
+#                  the digest shows. An objective from before the split
+#                  keeps the first three sections at the end of
+#                  objective.md until open, plan-accept, phase-add, or
+#                  phase-start moves them (below); list and digest read
+#                  them there and write nothing.
 #   decisions.md   entries `## D<n> — <question>` with a `**State:**`
 #                  line (open | decided | deferred) and `**Source:**`,
 #                  `**Options:**`, `**Decision:**`, `**Why:**`
@@ -93,9 +99,12 @@
 #   the bare repository's default branch — the branch its HEAD names;
 #   a detached or unset HEAD is BAD_REF. --idea names a file (`-`:
 #   stdin) whose text, trailing newlines dropped, is written verbatim
-#   under objective.md's `## Idea`; an unreadable one is BAD_ARGS,
-#   before anything is written. Writes objective.md,
-#   decisions.md (`# Decisions`), and phases.md (`# Phases`), then
+#   under objective.md's `## Idea`, the file's last section; an
+#   unreadable one is BAD_ARGS, before anything is written. Writes
+#   objective.md, spec.md (`# Spec` and its four empty sections),
+#   decisions.md (`# Decisions`), and phases.md (`# Phases`) — a file
+#   that cannot be written is WRITE_ERROR and the fresh directory is
+#   removed — then
 #   creates feature/<slug> at the base commit — the one collision point:
 #   a branch that appeared since the checks is BRANCH_EXISTS, and the
 #   fresh directory is removed. Frame: rc, dir, worktree, branch, base
@@ -129,10 +138,26 @@
 #   waited behind an archive is ARCHIVED; a lock held past the wait is
 #   CLAIM_BUSY. A
 #   claim releases every other objective this session owned, so a
-#   session owns one objective at a time. Output: the objective's
+#   session owns one objective at a time. Under the same lock, after
+#   the claim, an objective with no spec.md gets one: objective.md's
+#   text from its last `## Outcome` line on moves there, followed by an
+#   empty `## Design` (spec=migrated), or the empty skeleton is written
+#   when objective.md has no such line (spec=created). The moved text
+#   is written to spec.md.migrating, objective.md is rewritten without
+#   it, and the file is renamed to spec.md. A move that stopped in
+#   between is never resumed: a spec.md.migrating already there is
+#   SPEC_INTERRUPTED, its detail saying what to do by hand (delete the
+#   staged file while objective.md still ends in the sections, rename
+#   it to spec.md only when objective.md was already cut), and a file
+#   that cannot be read or safely replaced (a symlink, not a regular
+#   file) is WRITE_ERROR — nothing written on either. plan-accept,
+#   phase-add, and phase-start do the same before they read anything,
+#   taking the claim lock for it (CLAIM_BUSY) only while spec.md is
+#   missing. Output: the objective's
 #   OBJECTIVE: line (as `list`), then one frame:
 #     rc, dir, claim (claimed | kept | stolen — an ended session's
-#     claim taken over), worktree, branch,
+#     claim taken over), spec (present | created | migrated),
+#     worktree, branch,
 #     base (the base commit), arrival (created | reused |
 #     branch_resumed — provision's <arrival>), head
 #   A branch of the objective's name that does not descend from its base
@@ -191,7 +216,7 @@
 #     idle        every phase done and verified
 #
 # digest — read-only, at most 40 lines whatever the objective's size,
-#   plain text: title and outcome line, state, worktree (clean | dirty |
+#   plain text: title and outcome line (spec.md's, else objective.md's), state, worktree (clean | dirty |
 #   absent | unknown, untracked files counted) and branch, decision counts with the open ones listed by id
 #   and question (at most 8, the rest counted), phases done of total
 #   with one line per phase (id, state, commit or blocked-on, title —
@@ -208,7 +233,8 @@
 # A phase block is a phases.md entry: its `## P<n> — <title>` heading
 # through its last non-blank line before the next `## ` heading. Every
 # subcommand below refuses an archived objective (ARCHIVED) and changes
-# nothing on any failure.
+# nothing on any failure — but for a missing spec.md, which plan-accept
+# (--check too), phase-add, and phase-start write first, as open does.
 #
 # plan-accept — validates plan/proposed.md (a whole phases.md: an
 #   optional preamble, then phase blocks) and, without --check, installs
@@ -443,12 +469,22 @@
 #              PLAN_DROPS_WORK PLAN_BAD_ORDER RESTART_PENDING NOT_OWNER
 #              BAD_ROUNDS BAD_JSON
 #              NOT_LANDED WORKTREE_IN_USE WORKTREE_MISMATCH BRANCH_FOREIGN
-#              NO_ARCHIVE BAD_ENTRY BAD_COMMIT
+#              NO_ARCHIVE BAD_ENTRY BAD_COMMIT SPEC_INTERRUPTED
 #              WRITE_ERROR GIT_ERROR, and worktree-item's own
 #
 # Sourced by orca.sh with the verb arguments in place; lib.sh is already
 # loaded.
 
+obj_spec_skeleton='# Spec
+
+## Outcome
+
+## Non-goals
+
+## Constraints
+
+## Design
+'
 objective_usage="usage: orca.sh objective new <repo> <slug> <base-ref> [--idea <file>|-] | open <dir> | release <repo> [--session <id>] | current <repo> | idle <dir> | list <repo> [--all] | digest <dir> | plan-accept <dir> [--check] | phase-add <dir> <block-file> | phase-start <dir> <P> | phase-done <dir> <P> <sha> | phase-block <dir> <P> <D> | verify-done <dir> pass|fail [<why>] | baseline <dir> add <description> <reason> | decision-add <dir> <file|-> | archive <dir> [--abandon] [--note <text>] | unarchive <dir>"
 obj_tab='	'
 
@@ -883,6 +919,14 @@ obj_claim() {
 
 # ---- subcommands ----------------------------------------------------------
 
+# obj_new_undo <dir> — a skeleton file could not be written (obj_write
+# printed the FAIL line): the fresh directory goes, so nothing of a
+# half-made objective holds the slug.
+obj_new_undo() {
+  rm -rf "$1" 2>/dev/null
+  exit 1
+}
+
 obj_new() { # <repo> <slug> <base-ref> [--idea <file>|-]
   local slug="$2" base="$3" base_commit stamp dir wt branch d idea=""
   if [ $# -eq 5 ]; then
@@ -927,12 +971,13 @@ EOF
   stamp="$(date '+%Y%m%d-%H%M%S')"
   dir="$repo_root/.orca/objectives/$stamp-$slug"
   mkdir "$dir" 2>/dev/null || fail WRITE_ERROR "could not create $dir"
-  [ -z "$idea" ] || idea="$idea"$'\n\n'
+  [ -z "$idea" ] || idea=$'\n'"$idea"$'\n'
   # shellcheck disable=SC2016  # the backticks are markdown, not expansions
-  printf '# %s\n\n**Base:** `%s`\n**Base commit:** `%s`\n**Branch:** `%s`\n**Worktree:** `%s`\n\n## Idea\n\n%s## Outcome\n\n## Non-goals\n\n## Constraints\n' \
-    "$slug" "$base" "$base_commit" "$branch" "$wt" "$idea" | obj_write "$dir/objective.md" || exit 1
-  printf '# Decisions\n' | obj_write "$dir/decisions.md" || exit 1
-  printf '# Phases\n' | obj_write "$dir/phases.md" || exit 1
+  printf '# %s\n\n**Base:** `%s`\n**Base commit:** `%s`\n**Branch:** `%s`\n**Worktree:** `%s`\n\n## Idea\n%s' \
+    "$slug" "$base" "$base_commit" "$branch" "$wt" "$idea" | obj_write "$dir/objective.md" || obj_new_undo "$dir"
+  printf '%s' "$obj_spec_skeleton" | obj_write "$dir/spec.md" || obj_new_undo "$dir"
+  printf '# Decisions\n' | obj_write "$dir/decisions.md" || obj_new_undo "$dir"
+  printf '# Phases\n' | obj_write "$dir/phases.md" || obj_new_undo "$dir"
   # The branch is born here, at the base, owned by this objective: git
   # creates a ref only while none exists, so a branch made since the
   # check above loses nothing but this objective's fresh directory.
@@ -941,6 +986,123 @@ EOF
     fail BRANCH_EXISTS "$branch appeared while the objective was being created — pick another slug; nothing kept"
   fi
   emit_frame rc=0 "dir=$dir" "worktree=$wt" "branch=$branch" "base=$base_commit"
+}
+
+# obj_spec_file <dir> — the file holding the objective's outcome,
+# non-goals, and constraints: spec.md when it is a regular file, else
+# objective.md (an objective from before the split, not yet migrated).
+obj_spec_file() {
+  if [ -f "$1/spec.md" ]; then printf '%s' "$1/spec.md"; else printf '%s' "$1/objective.md"; fi
+}
+
+# obj_legacy_tail — stdin is an objective.md: its text from the last
+# `## Outcome` line to the end, trailing blank lines dropped; empty when
+# it has no such line. obj_legacy_head — the text before that line,
+# trailing blank lines dropped.
+obj_legacy_tail() {
+  LC_ALL=C awk '
+    { line[NR] = $0 }
+    /^## Outcome[ \t]*$/ { from = NR }
+    END {
+      if (!from) exit
+      last = NR
+      while (last >= from && line[last] ~ /^[ \t\r]*$/) last--
+      for (i = from; i <= last; i++) print line[i]
+    }'
+}
+
+obj_legacy_head() {
+  LC_ALL=C awk '
+    { line[NR] = $0 }
+    /^## Outcome[ \t]*$/ { from = NR }
+    END {
+      last = (from ? from : NR + 1) - 1
+      while (last >= 1 && line[last] ~ /^[ \t\r]*$/) last--
+      for (i = 1; i <= last; i++) print line[i]
+    }'
+}
+
+# obj_ensure_spec — obj_dir must be set. Gives an objective without a
+# spec.md one, and sets obj_spec_made:
+#   present   spec.md is there; nothing read or written
+#   migrated  objective.md's tail (obj_legacy_tail) moved into spec.md
+#   created   objective.md has no tail: the empty skeleton
+# The move runs under the claim lock (taken here unless the caller holds
+# it; the archived check and the spec.md test are repeated under it), so
+# of two callers one moves and the other finds spec.md. It reads
+# objective.md once and works from that text:
+#   1. spec.md.migrating is written: `# Spec`, the tail, `## Design`
+#   2. objective.md is rewritten without its tail — only while it still
+#      holds, byte for byte, the text that was read, and only after
+#      spec.md.migrating read back whole
+#   3. spec.md.migrating becomes spec.md
+# Nothing is recovered: a spec.md.migrating found at the start means a
+# move stopped between those steps, and whether objective.md was already
+# cut cannot be told from the files (an idea may end in the very
+# sections that moved) — SPEC_INTERRUPTED, naming both files and the
+# repair that loses nothing: objective.md still ending in the sections
+# is the source (delete the staged file), one already cut leaves the
+# staged file the only copy (rename it). objective.md or spec.md as a symlink or a
+# non-regular file, or an objective.md that cannot be read, is
+# WRITE_ERROR; nothing is written on either.
+obj_ensure_spec() {
+  local spec="$obj_dir/spec.md" tmp="$obj_dir/spec.md.migrating" md="$obj_dir/objective.md"
+  local orig tail head staged locked=0
+  if [ -f "$spec" ] && [ ! -L "$spec" ]; then
+    obj_spec_made=present
+    return 0
+  fi
+  if [ -z "${obj_lock_held:-}" ]; then
+    obj_lock
+    locked=1
+    obj_require_live
+    if [ -f "$spec" ] && [ ! -L "$spec" ]; then
+      obj_unlock
+      obj_spec_made=present
+      return 0
+    fi
+  fi
+  if [ -e "$spec" ] || [ -L "$spec" ]; then
+    fail WRITE_ERROR "$spec is a symlink or not a regular file — nothing written"
+  fi
+  if [ -L "$md" ] || [ ! -f "$md" ]; then
+    fail WRITE_ERROR "$md is a symlink or not a regular file — nothing written"
+  fi
+  if [ -e "$tmp" ] || [ -L "$tmp" ]; then
+    fail SPEC_INTERRUPTED "$tmp is left from a move of objective.md's ## Outcome, ## Non-goals, and ## Constraints sections into spec.md that did not finish — nothing done. By hand: when $md still ends in those three sections, it is the intact source — delete $tmp and run this again. Only when $md no longer ends in them is $tmp the only copy: check that it holds the three sections, then rename it to spec.md"
+  fi
+  # One read; the sentinel keeps the trailing newlines the comparison needs.
+  if ! [ -r "$md" ] || ! orig="$(cat "$md" 2>/dev/null && printf x)"; then
+    fail WRITE_ERROR "could not read $md — nothing written"
+  fi
+  orig="${orig%x}"
+  tail="$(printf '%s' "$orig" | obj_legacy_tail)" || fail WRITE_ERROR "could not read $md — nothing written"
+  if [ -z "$tail" ]; then
+    printf '%s' "$obj_spec_skeleton" | obj_write "$spec" || exit 1
+    obj_spec_made=created
+  else
+    head="$(printf '%s' "$orig" | obj_legacy_head)" && [ -n "$head" ] \
+      || fail WRITE_ERROR "$md holds nothing before its ## Outcome section — nothing written"
+    staged="$(printf '# Spec\n\n%s\n\n## Design\n' "$tail"; printf x)"
+    printf '%s' "${staged%x}" | obj_write "$tmp" || exit 1
+    # objective.md is cut only once the staged file is on disk, whole —
+    # read back and equal to what was written — and objective.md is still
+    # the text it was built from. So an objective.md found already cut
+    # beside a spec.md.migrating means that file is complete (the hand
+    # repair SPEC_INTERRUPTED names relies on it).
+    if [ "$(cat "$tmp" 2>/dev/null; printf x)" != "$staged" ] || [ ! -s "$tmp" ]; then
+      rm -f "$tmp" 2>/dev/null
+      fail WRITE_ERROR "$tmp did not read back as written — nothing moved; run it again"
+    fi
+    if [ "$(cat "$md" 2>/dev/null; printf x)" != "${orig}x" ]; then
+      rm -f "$tmp" 2>/dev/null
+      fail WRITE_ERROR "$md changed while its sections were being moved to spec.md — nothing moved; run it again"
+    fi
+    printf '%s\n' "$head" | obj_write "$md" || exit 1
+    mv "$tmp" "$spec" 2>/dev/null || fail WRITE_ERROR "could not rename $tmp to $spec"
+    obj_spec_made=migrated
+  fi
+  [ "$locked" -eq 0 ] || obj_unlock
 }
 
 obj_require_live() { # obj_dir must not be archived, or mid-archive
@@ -1019,10 +1181,11 @@ obj_open() { # <dir>
   obj_load "$obj_dir"
   obj_require_header
   obj_claim "$obj_dir"
+  obj_ensure_spec
   obj_unlock
   obj_arrive
   obj_line "$obj_dir"
-  emit_frame rc=0 "dir=$obj_dir" "claim=$obj_claim" "worktree=$obj_worktree" "branch=$obj_branch" \
+  emit_frame rc=0 "dir=$obj_dir" "claim=$obj_claim" "spec=$obj_spec_made" "worktree=$obj_worktree" "branch=$obj_branch" \
     "base=$obj_base_commit" "${obj_arrival_keys[@]}"
 }
 
@@ -1133,12 +1296,24 @@ obj_trunc() { # <text> <n>
   printf '%s\n' "$1" | LC_ALL=C awk -v n="$2" "$obj_trunc_awk"'{ print trunc($0, n) }'
 }
 
-# obj_outcome <dir> — the first line under objective.md's ## Outcome.
+# obj_outcome <dir> — the first non-blank line under `## Outcome`: in
+# spec.md the first such section, in an unmigrated objective.md
+# (obj_spec_file) the last — the one a migration moves, whatever the
+# idea above it holds.
 obj_outcome() {
-  LC_ALL=C awk '
-    /^## / { inside = ($0 ~ /^## Outcome *$/); next }
-    inside && /[^ \t]/ { gsub(/[\t\r]/, " "); sub(/^ +/, ""); print; exit }
-  ' "$1/objective.md"
+  local file last=0
+  file="$(obj_spec_file "$1")"
+  [ "${file##*/}" = spec.md ] || last=1
+  LC_ALL=C awk -v last="$last" '
+    /^## / {
+      if (inside && !last && found) exit
+      inside = ($0 ~ /^## Outcome[ \t]*$/)
+      if (inside && last) { found = 0; line = "" }
+      next
+    }
+    inside && !found && /[^ \t\r]/ { gsub(/[\t\r]/, " "); sub(/^ +/, ""); line = $0; found = 1; if (!last) exit }
+    END { if (found) print line }
+  ' "$file"
 }
 
 # obj_tree_state <worktree> — clean | dirty | absent | unknown. Untracked
@@ -1716,6 +1891,7 @@ obj_plan_accept() { # <dir> [--check]
   [ $# -eq 2 ] && check=1
   obj_require_dir "$1"
   obj_require_live
+  obj_ensure_spec
   obj_load "$obj_dir"
   proposal="$obj_dir/plan/proposed.md"
   [ -f "$proposal" ] && [ ! -L "$proposal" ] || fail NO_PLAN "$proposal is missing or not a regular file — the planner writes it"
@@ -1891,6 +2067,7 @@ obj_phase_add() { # <dir> <block-file>
   local file="$2" headings id want facts block current restarted
   obj_require_dir "$1"
   obj_require_live
+  obj_ensure_spec
   obj_load "$obj_dir"
   obj_require_no_active
   obj_require_no_open
@@ -1957,6 +2134,7 @@ obj_phase_start() { # <dir> <P>
   local p="$2" pdir started=no base base_kept=yes brief restarted
   obj_require_dir "$1"
   obj_require_live
+  obj_ensure_spec
   obj_load "$obj_dir"
   obj_require_header
   obj_require_phase "$p"

@@ -91,7 +91,11 @@ state_is() { # <state> — $D's derived state in `list --all`
   grep -qx "\*\*Base commit:\*\* \`$(git -C "$R" rev-parse main)\`" "$D/objective.md"
   grep -qx '\*\*Branch:\*\* `feature/rate-limit`' "$D/objective.md"
   grep -qx "\*\*Worktree:\*\* \`$R/orca-rate-limit\`" "$D/objective.md"
-  grep -qx '## Outcome' "$D/objective.md"
+  ! grep -q '^## Outcome' "$D/objective.md" || return 1
+  [ "$(tail -1 "$D/objective.md")" = '## Idea' ]
+  printf '# Spec\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Design\n' | cmp - "$D/spec.md"
+  printf '# rate-limit\n\n**Base:** `main`\n**Base commit:** `%s`\n**Branch:** `feature/rate-limit`\n**Worktree:** `%s`\n\n## Idea\n' \
+    "$(git -C "$R" rev-parse main)" "$R/orca-rate-limit" | cmp - "$D/objective.md"
   grep -qx '# Decisions' "$D/decisions.md"
   grep -qx '# Phases' "$D/phases.md"
   [ ! -e "$D/owner" ]
@@ -186,16 +190,38 @@ state_is() { # <state> — $D's derived state in `list --all`
   ! git -C "$R/main" rev-parse -q --verify refs/heads/feature/gamma
 }
 
+@test "new: a skeleton file that cannot be written is WRITE_ERROR, nothing is left, and the slug can be retried" {
+  # mktemp fails on its second call: objective.md is written, spec.md is not
+  local real
+  real="$(command -v mktemp)"
+  mkdir -p "$BATS_TEST_TMPDIR/stub"
+  cat >"$BATS_TEST_TMPDIR/stub/mktemp" <<EOF
+#!/bin/sh
+n=\$(cat "$BATS_TEST_TMPDIR/stub/n" 2>/dev/null || echo 0)
+n=\$((n + 1)); echo "\$n" >"$BATS_TEST_TMPDIR/stub/n"
+[ "\$n" -eq 2 ] && exit 1
+exec "$real" "\$@"
+EOF
+  chmod +x "$BATS_TEST_TMPDIR/stub/mktemp"
+  PATH="$BATS_TEST_TMPDIR/stub:$PATH" run orca objective new "$R" alpha main
+  assert_fail_reason WRITE_ERROR
+  [ "$(cat "$BATS_TEST_TMPDIR/stub/n")" = 2 ]
+  [ -z "$(ls "$R/.orca/objectives")" ]
+  ! git -C "$R/main" rev-parse -q --verify refs/heads/feature/alpha
+  new_objective alpha
+  [ -f "$D/spec.md" ] && [ -f "$D/phases.md" ]
+}
+
 @test "new: --idea writes the idea verbatim under ## Idea, from a file or stdin" {
   printf 'add `dark mode` to $HOME\n\nsecond paragraph\n\n\n' >"$BATS_TEST_TMPDIR/idea"
   run orca objective new "$R" alpha main --idea "$BATS_TEST_TMPDIR/idea"
   [ "$status" -eq 0 ]
   D="$(frame_value dir)"
-  [ "$(sed -n '/^## Idea$/,/^## Outcome$/p' "$D/objective.md")" = "$(printf '## Idea\n\nadd `dark mode` to $HOME\n\nsecond paragraph\n\n## Outcome')" ]
+  [ "$(sed -n '/^## Idea$/,$p' "$D/objective.md"; echo x)" = "$(printf '## Idea\n\nadd `dark mode` to $HOME\n\nsecond paragraph\nx')" ]
   run bash -c "printf 'from stdin\n' | bash '$SCRIPTS/orca.sh' objective new '$R' beta main --idea -"
   [ "$status" -eq 0 ]
   D="$(frame_value dir)"
-  [ "$(sed -n '/^## Idea$/,/^## Outcome$/p' "$D/objective.md")" = "$(printf '## Idea\n\nfrom stdin\n\n## Outcome')" ]
+  [ "$(sed -n '/^## Idea$/,$p' "$D/objective.md"; echo x)" = "$(printf '## Idea\n\nfrom stdin\nx')" ]
 }
 
 @test "new: an unreadable idea or a stray option fails BAD_ARGS, writing nothing" {
@@ -870,6 +896,304 @@ EOF
   assert_fail_reason BAD_ARGS
 }
 
+# ---- spec.md: the split and its migration -------------------------------
+
+# legacy_objective <slug> — an objective as `new` wrote it before the
+# split: the three sections at the end of objective.md, no spec.md.
+legacy_objective() {
+  new_objective "$1"
+  rm "$D/spec.md"
+  printf '\nMake it so.\n\n## Outcome\n\nRoutes answer 429.\nMore outcome.\n\n## Non-goals\n\n- No UI.\n\n## Constraints\n\n- bash 3.2\n' >>"$D/objective.md"
+}
+
+legacy_spec='# Spec
+
+## Outcome
+
+Routes answer 429.
+More outcome.
+
+## Non-goals
+
+- No UI.
+
+## Constraints
+
+- bash 3.2
+
+## Design'
+
+@test "open: an objective from before the split is migrated once" {
+  legacy_objective alpha
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = migrated ]
+  printf '%s\n' "$legacy_spec" | cmp - "$D/spec.md"
+  [ "$(sed -n '/^## Idea$/,$p' "$D/objective.md"; echo x)" = "$(printf '## Idea\n\nMake it so.\nx')" ]
+  ! grep -q '^## Outcome\|^## Non-goals\|^## Constraints' "$D/objective.md" || return 1
+  grep -qx '# alpha' "$D/objective.md"
+  grep -qx '\*\*Branch:\*\* `feature/alpha`' "$D/objective.md"
+  [ ! -e "$D/spec.md.migrating" ]
+  local md spec
+  md="$(cat "$D/objective.md")" spec="$(cat "$D/spec.md")"
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = present ]
+  [ "$(cat "$D/objective.md")" = "$md" ]
+  [ "$(cat "$D/spec.md")" = "$spec" ]
+}
+
+@test "open: a missing spec.md with nothing to migrate is created" {
+  new_objective alpha
+  local md
+  md="$(cat "$D/objective.md")"
+  rm "$D/spec.md"
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = created ]
+  printf '# Spec\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Design\n' | cmp - "$D/spec.md"
+  [ "$(cat "$D/objective.md"; echo x)" = "${md}
+x" ]
+  # an unarchived-era objective whose spec.md is not a regular file is refused
+  rm "$D/spec.md" && mkdir "$D/spec.md"
+  run orca objective open "$D"
+  assert_fail_reason WRITE_ERROR
+}
+
+@test "migration: a spec.md.migrating left by an interrupted move is SPEC_INTERRUPTED everywhere, nothing touched; the hand fix it names opens" {
+  legacy_objective alpha
+  decision D1 decided 'Per key?'
+  phase P1 pending 'First'
+  mkdir -p "$D/plan"
+  printf '# Phases\n\n## P1 — First\n**State:** pending\n**Source:** plan\n**Decisions:** D1\n**Goal:** g\n**Acceptance:**\n- a\n' >"$D/plan/proposed.md"
+  printf '## P1 — Small\n**State:** pending\n**Source:** loop\n**Decisions:** none\n**Goal:** g\n**Acceptance:**\n- a\n' >"$BATS_TEST_TMPDIR/block"
+  # whatever the staged file holds — the right text, nothing, or an
+  # unreadable file — and whether or not objective.md was already cut
+  local staged
+  for staged in right empty unreadable; do
+    case "$staged" in
+      right) printf '%s\n' "$legacy_spec" >"$D/spec.md.migrating" ;;
+      empty) : >"$D/spec.md.migrating" ;;
+      unreadable) printf '%s\n' "$legacy_spec" >"$D/spec.md.migrating"; chmod 000 "$D/spec.md.migrating" ;;
+    esac
+    cp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+    run orca objective open "$D"
+    assert_fail_reason SPEC_INTERRUPTED
+    [[ "$output" == *"$D/spec.md.migrating"* ]] || return 1
+    run orca objective plan-accept "$D" --check
+    assert_fail_reason SPEC_INTERRUPTED
+    run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/block"
+    assert_fail_reason SPEC_INTERRUPTED
+    run orca objective phase-start "$D" P1
+    assert_fail_reason SPEC_INTERRUPTED
+    cmp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+    [ ! -e "$D/spec.md" ] && [ -f "$D/spec.md.migrating" ] && [ ! -e "$R/orca-alpha" ]
+    ! lock_held
+    chmod 644 "$D/spec.md.migrating"
+    rm "$D/spec.md.migrating"
+  done
+  # the read-only verbs still answer
+  run orca objective digest "$D"
+  [ "$status" -eq 0 ]
+  has_line 'Outcome: Routes answer 429.'
+  # by hand, as the detail says: objective.md still ends in the
+  # sections, so the staged file goes and the next open moves them
+  printf 'half\n' >"$D/spec.md.migrating"
+  run orca objective open "$D"
+  assert_fail_reason SPEC_INTERRUPTED
+  [[ "$output" == *"delete $D/spec.md.migrating"* ]] || return 1
+  rm "$D/spec.md.migrating"
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = migrated ]
+  printf '%s\n' "$legacy_spec" | cmp - "$D/spec.md"
+}
+
+@test "migration: an already-cut objective.md beside spec.md.migrating is SPEC_INTERRUPTED; renaming the staged file keeps an idea with its own \"## Outcome\" byte for byte" {
+  new_objective alpha
+  rm "$D/spec.md"
+  printf '\nThe idea.\n\n## Outcome\n\nthe idea'"'"'s own heading\n' >>"$D/objective.md"
+  printf '%s\n' "$legacy_spec" >"$D/spec.md.migrating"
+  cp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  run orca objective open "$D"
+  assert_fail_reason SPEC_INTERRUPTED
+  [[ "$output" == *"rename it to spec.md"* ]] || return 1
+  run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/none"
+  assert_fail_reason SPEC_INTERRUPTED
+  cmp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  printf '%s\n' "$legacy_spec" | cmp - "$D/spec.md.migrating"
+  [ ! -e "$D/spec.md" ]
+  # the staged file is the only copy: it becomes the spec
+  mv "$D/spec.md.migrating" "$D/spec.md"
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = present ]
+  cmp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  printf '%s\n' "$legacy_spec" | cmp - "$D/spec.md"
+  run orca objective digest "$D"
+  has_line 'Outcome: Routes answer 429.'
+}
+
+@test "migration: an idea ending in the very sections the skeleton holds loses only the last set, once" {
+  new_objective alpha
+  rm "$D/spec.md"
+  printf '\nThe idea.\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n' >>"$D/objective.md"
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = migrated ]
+  printf '# Spec\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Design\n' | cmp - "$D/spec.md"
+  [ "$(sed -n '/^## Idea$/,$p' "$D/objective.md"; echo x)" = "$(printf '## Idea\n\nThe idea.\n\n## Outcome\n\n## Non-goals\n\n## Constraints\nx')" ]
+}
+
+@test "migration: an objective.md it cannot read, or that is a symlink, is WRITE_ERROR and loses nothing" {
+  [ "$(id -u)" -ne 0 ] || skip "root reads every file"
+  legacy_objective alpha
+  decision D1 decided 'Per key?'
+  phase P1 pending 'First'
+  cp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  chmod 000 "$D/objective.md"
+  run orca objective phase-start "$D" P1
+  chmod 644 "$D/objective.md"
+  assert_fail_reason WRITE_ERROR
+  cmp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  [ ! -e "$D/spec.md" ] && [ ! -e "$D/spec.md.migrating" ]
+  ! lock_held
+  # a symlinked objective.md is never replaced by a regular file
+  mv "$D/objective.md" "$BATS_TEST_TMPDIR/md.real"
+  ln -s "$BATS_TEST_TMPDIR/md.real" "$D/objective.md"
+  run orca objective phase-start "$D" P1
+  assert_fail_reason WRITE_ERROR
+  run orca objective open "$D"
+  assert_fail_reason WRITE_ERROR
+  [ -L "$D/objective.md" ]
+  cmp "$BATS_TEST_TMPDIR/md.real" "$BATS_TEST_TMPDIR/md.before"
+  [ ! -e "$D/spec.md" ] && [ ! -e "$D/spec.md.migrating" ]
+  rm "$D/objective.md" && mv "$BATS_TEST_TMPDIR/md.real" "$D/objective.md"
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  printf '%s\n' "$legacy_spec" | cmp - "$D/spec.md"
+}
+
+@test "migration: empty legacy sections move as migrated, and leave no staged file" {
+  new_objective alpha
+  rm "$D/spec.md"
+  printf '\nThe idea.\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n' >>"$D/objective.md"
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = migrated ]
+  printf '# Spec\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n\n## Design\n' | cmp - "$D/spec.md"
+  [ "$(tail -1 "$D/objective.md")" = 'The idea.' ]
+  [ ! -e "$D/spec.md.migrating" ]
+}
+
+@test "migration: callers racing on a legacy objective move its sections once; a held claim lock is CLAIM_BUSY only while spec.md is missing" {
+  local n i pids
+  for n in 1 2 3; do
+    legacy_objective "race$n"
+    decision D1 decided 'Per key?'
+    mkdir -p "$D/plan"
+    printf '# Phases\n\n## P1 — First\n**State:** pending\n**Source:** plan\n**Decisions:** D1\n**Goal:** g\n**Acceptance:**\n- a\n' >"$D/plan/proposed.md"
+    pids=""
+    for i in 1 2 3 4 5 6; do
+      ( rc=0; bash "$SCRIPTS/orca.sh" objective plan-accept "$D" --check >"$BATS_TEST_TMPDIR/race.$i.out" 2>&1 || rc=$?; echo "$rc" >"$BATS_TEST_TMPDIR/race.$i.rc" ) &
+      pids="$pids $!"
+    done
+    # shellcheck disable=SC2086
+    wait $pids || true
+    for i in 1 2 3 4 5 6; do
+      [ "$(cat "$BATS_TEST_TMPDIR/race.$i.rc")" = 0 ] || { cat "$BATS_TEST_TMPDIR/race.$i.out" >&2; return 1; }
+    done
+    [ "$(cat "$D/spec.md")" = "$legacy_spec" ]
+    [ "$(tail -1 "$D/objective.md")" = 'Make it so.' ]
+    [ ! -e "$D/spec.md.migrating" ]
+    ! lock_held
+  done
+
+  legacy_objective held
+  decision D1 decided 'Per key?'
+  phase P1 pending 'First'
+  cp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  SPID="$(live_proc)"
+  lock_by "$SPID" "$(ps -o lstart= -p "$SPID")"
+  ORCA_OBJ_LOCK_TRIES=2 run orca objective phase-start "$D" P1
+  assert_fail_reason CLAIM_BUSY
+  cmp "$D/objective.md" "$BATS_TEST_TMPDIR/md.before"
+  [ ! -e "$D/spec.md" ]
+  # with spec.md there, the phase verbs never touch the lock
+  printf '%s\n' "$legacy_spec" >"$D/spec.md"
+  ORCA_OBJ_LOCK_TRIES=2 run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+}
+
+@test "migration: an idea with its own \"## Outcome\" line keeps it; only the last such section moves" {
+  new_objective alpha
+  rm "$D/spec.md"
+  printf '\nThe idea.\n\n## Outcome\n\nidea text\n\n## Outcome\n\nThe real one.\n\n## Non-goals\n\n## Constraints\n' >>"$D/objective.md"
+  # the digest reads the section a migration will move, before and after
+  run orca objective digest "$D"
+  has_line 'Outcome: The real one.'
+  run orca objective open "$D"
+  [ "$status" -eq 0 ]
+  [ "$(frame_value spec)" = migrated ]
+  printf '# Spec\n\n## Outcome\n\nThe real one.\n\n## Non-goals\n\n## Constraints\n\n## Design\n' | cmp - "$D/spec.md"
+  run orca objective digest "$D"
+  has_line 'Outcome: The real one.'
+  [ "$(sed -n '/^## Idea$/,$p' "$D/objective.md")" = "$(printf '## Idea\n\nThe idea.\n\n## Outcome\n\nidea text')" ]
+}
+
+@test "digest: an Outcome heading ending in a tab reads the same before and after the migration" {
+  new_objective alpha
+  rm "$D/spec.md"
+  printf '\nThe idea.\n\n## Outcome\t\n\nTabbed outcome.\n\n## Non-goals\n\n## Constraints\n' >>"$D/objective.md"
+  run orca objective digest "$D"
+  has_line 'Outcome: Tabbed outcome.'
+  run orca objective open "$D"
+  [ "$(frame_value spec)" = migrated ]
+  run orca objective digest "$D"
+  has_line 'Outcome: Tabbed outcome.'
+}
+
+@test "digest and list read a legacy objective's outcome without writing" {
+  legacy_objective alpha
+  local md
+  md="$(cat "$D/objective.md")"
+  run orca objective digest "$D"
+  [ "$status" -eq 0 ]
+  has_line 'Outcome: Routes answer 429.'
+  run orca objective list "$R"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$D"* ]] || return 1
+  run orca objective current "$R"
+  [ "$status" -eq 0 ]
+  [ ! -e "$D/spec.md" ] && [ ! -e "$D/spec.md.migrating" ]
+  [ "$(cat "$D/objective.md")" = "$md" ]
+}
+
+@test "plan-accept --check and phase-start migrate too" {
+  legacy_objective alpha
+  decision D1 decided 'Per key?'
+  mkdir -p "$D/plan"
+  printf '# Phases\n\n## P1 — First\n**State:** pending\n**Source:** plan\n**Decisions:** D1\n**Goal:** g\n**Acceptance:**\n- a\n' >"$D/plan/proposed.md"
+  run orca objective plan-accept "$D" --check
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/spec.md")" = "$legacy_spec" ]
+  [ "$(tail -1 "$D/objective.md")" = 'Make it so.' ]
+
+  legacy_objective beta
+  decision D1 decided 'Per key?'
+  phase P1 pending 'First'
+  run orca objective phase-start "$D" P1
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/spec.md")" = "$legacy_spec" ]
+  [ "$(tail -1 "$D/objective.md")" = 'Make it so.' ]
+
+  legacy_objective gamma
+  printf '## P1 — Small\n**State:** pending\n**Source:** loop\n**Decisions:** none\n**Goal:** g\n**Acceptance:**\n- a\n' >"$BATS_TEST_TMPDIR/block"
+  run orca objective phase-add "$D" "$BATS_TEST_TMPDIR/block"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$D/spec.md")" = "$legacy_spec" ]
+}
+
 # ---- digest -----------------------------------------------------------
 
 @test "digest: title, outcome, state, tree, decisions, phases, action, follow-ups, last entry" {
@@ -880,7 +1204,7 @@ EOF
   sed -i.bak 's/^## Outcome$/## Outcome\
 \
 Public routes answer 429 past a per-key budget.\
-A second outcome line never shown./' "$D/objective.md"
+A second outcome line never shown./' "$D/spec.md"
   decision D1 decided 'Per key or per IP?'
   decision D2 open 'Where do 429 bodies come from?'
   decision D3 deferred 'Burst size?'

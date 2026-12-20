@@ -19,7 +19,7 @@ const OTHER_DIR = `${OBJECTIVES}/20261128-111500-other`
 
 // objective.md as `objective new` writes it.
 const header = (worktree: string, slug = 'feat') =>
-  `# ${slug}\n\n**Base:** \`main\`\n**Base commit:** \`0123456789abcdef0123456789abcdef01234567\`\n**Branch:** \`feature/${slug}\`\n**Worktree:** \`${worktree}\`\n\n## Idea\n\nMake it so.\n\n## Outcome\n\n## Non-goals\n\n## Constraints\n`
+  `# ${slug}\n\n**Base:** \`main\`\n**Base commit:** \`0123456789abcdef0123456789abcdef01234567\`\n**Branch:** \`feature/${slug}\`\n**Worktree:** \`${worktree}\`\n\n## Idea\n\nMake it so.\n`
 const owner = (session: string) => `session=${session}\nhost=h\npid=1\npidstart=x\ntaken=t\n`
 
 describe('objectiveWorktree', () => {
